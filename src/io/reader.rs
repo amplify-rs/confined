@@ -1,17 +1,23 @@
-// Rust language amplification library providing multiple generic trait
-// implementations, type wrappers, derive macros and other language enhancements
+// SPDX-License-Identifier: Apache-2.0
 //
-// Written in 2019-2026 by
-//     Dr. Maxim Orlovsky <orlovsky@ubideco.org>
+// Written in 2022-2026 by Dr. Maxim Orlovsky <orlovsky@ubideco.org>
 //
-// To the extent possible under law, the author(s) have dedicated all
-// copyright and related and neighboring rights to this software to
-// the public domain worldwide. This software is distributed without
-// any warranty.
+// Copyright 2022-2026 Laboratories for Ubiquitous and Deterministic Computing,
+// Institute for Distributed and Cognitive Computing (InDCS), Switzerland.
+// All rights reserved.
 //
-// You should have received a copy of the MIT License
-// along with this software.
-// If not, see <https://opensource.org/licenses/MIT>.
+// Copyright (C) 2022-2026 Dr Maxim Orlovsky.
+// All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not
+// use this file except in compliance with the License. You may obtain a copy of
+// the License at <http://www.apache.org/licenses/LICENSE-2.0>
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+// License for the specific language governing permissions and limitations under
+// the License.
 
 use std::io;
 #[cfg(any(unix, target_os = "wasi"))]
@@ -35,12 +41,17 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// before `MIN` bytes have been transferred.
 ///
 /// Mutable access to the wrapped reader and [`io::Seek`] are intentionally
-/// omitted so safe code cannot bypass the byte-transfer confinement invariants.
+/// omitted so safe code cannot bypass the byte-transfer confinement invariants
+/// through `&mut R`. Only bytes transferred through this adapter are counted
+/// and bounded; reading directly via shared handles (such as `&File` or
+/// `&TcpStream` obtained from [`Self::as_unconfined`], [`AsRef`], or OS
+/// descriptor/socket traits) bypasses confinement accounting.
 ///
 /// # Examples
 ///
 /// ```
 /// use std::io::{Cursor, Read};
+///
 /// use confined::io::{ConfinedIoError, ConfinedReader, TinyReader};
 ///
 /// let blob = ConfinedReader::<_, 2, 5>::read_confined(Cursor::new(b"abcd")).unwrap();
@@ -247,6 +258,9 @@ impl<R, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     }
 
     /// Returns a shared reference to the underlying unconfined reader.
+    ///
+    /// Reads performed directly on shared handles (such as `&File` or
+    /// `&TcpStream`) bypass this adapter's byte counter and bounds.
     #[inline]
     pub const fn as_unconfined(&self) -> &R {
         &self.reader
@@ -377,6 +391,8 @@ pub(super) fn fill_buf_confined<R: io::BufRead, const MIN: usize, const MAX: usi
     Ok(&buf[..buf.len().min(remaining)])
 }
 
+const VECTORED_BATCH_SIZE: usize = 64;
+
 fn read_retry_interrupted<R: io::Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     loop {
         match reader.read(buf) {
@@ -403,11 +419,10 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
         let allowed = buf.len().min(remaining);
         let read = self.reader.read(&mut buf[..allowed])?;
         if read > allowed {
-            return Err(ConfinedIoError::Oversize {
-                count: self.count.saturating_add(read),
-                max: MAX,
-            }
-            .into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "inner reader reported more bytes than requested buffer slice",
+            ));
         }
         if read == 0 && self.count < MIN {
             return Err(ConfinedIoError::Undersize {
@@ -432,17 +447,20 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
             }
             .into());
         }
-        let total = bufs[first_idx..]
+        let end = first_idx + (bufs.len() - first_idx).min(VECTORED_BATCH_SIZE);
+        let batch = &mut bufs[first_idx..end];
+        if let Some(total) = batch
             .iter()
-            .fold(0usize, |acc, s| acc.saturating_add(s.len()));
-        if total <= remaining {
-            let read = self.reader.read_vectored(bufs)?;
+            .map(|s| s.len())
+            .try_fold(0usize, usize::checked_add)
+            && total <= remaining
+        {
+            let read = self.reader.read_vectored(batch)?;
             if read > total {
-                return Err(ConfinedIoError::Oversize {
-                    count: self.count.saturating_add(read),
-                    max: MAX,
-                }
-                .into());
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "inner reader reported more bytes than vectored buffer capacity",
+                ));
             }
             if read == 0 && self.count < MIN {
                 return Err(ConfinedIoError::Undersize {
@@ -454,7 +472,7 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
             self.count += read;
             return Ok(read);
         }
-        self.read(&mut bufs[first_idx])
+        self.read(&mut batch[0])
     }
 
     fn read_exact(&mut self, mut buf: &mut [u8]) -> io::Result<()> {
@@ -488,11 +506,10 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
             let allowed = (MAX - self.count).min(chunk.len());
             let read = read_retry_interrupted(&mut self.reader, &mut chunk[..allowed])?;
             if read > allowed {
-                return Err(ConfinedIoError::Oversize {
-                    count: self.count.saturating_add(read),
-                    max: MAX,
-                }
-                .into());
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "inner reader reported more bytes than requested buffer slice",
+                ));
             }
             if read == 0 {
                 if self.count < MIN {
@@ -504,8 +521,9 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
                 }
                 return Ok(appended);
             }
-            buf.extend_from_slice(&chunk[..read]);
             self.count += read;
+            buf.try_reserve(read)?;
+            buf.extend_from_slice(&chunk[..read]);
             appended += read;
         }
 
@@ -526,12 +544,17 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
     fn read_to_string(&mut self, buf: &mut String) -> io::Result<usize> {
         let mut raw = Vec::new();
         let read = self.read_to_end(&mut raw)?;
-        let text =
-            String::from_utf8(raw).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if read == 0 {
+            return Ok(0);
+        }
         if buf.is_empty() {
-            *buf = text;
+            *buf = String::from_utf8(raw)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         } else {
-            buf.push_str(&text);
+            let text = core::str::from_utf8(&raw)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            buf.try_reserve(text.len())?;
+            buf.push_str(text);
         }
         Ok(read)
     }

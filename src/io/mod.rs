@@ -1,17 +1,23 @@
-// Rust language amplification library providing multiple generic trait
-// implementations, type wrappers, derive macros and other language enhancements
+// SPDX-License-Identifier: Apache-2.0
 //
-// Written in 2019-2026 by
-//     Dr. Maxim Orlovsky <orlovsky@ubideco.org>
+// Written in 2022-2026 by Dr. Maxim Orlovsky <orlovsky@ubideco.org>
 //
-// To the extent possible under law, the author(s) have dedicated all
-// copyright and related and neighboring rights to this software to
-// the public domain worldwide. This software is distributed without
-// any warranty.
+// Copyright 2022-2026 Laboratories for Ubiquitous and Deterministic Computing,
+// Institute for Distributed and Cognitive Computing (InDCS), Switzerland.
+// All rights reserved.
 //
-// You should have received a copy of the MIT License
-// along with this software.
-// If not, see <https://opensource.org/licenses/MIT>.
+// Copyright (C) 2022-2026 Dr Maxim Orlovsky.
+// All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not
+// use this file except in compliance with the License. You may obtain a copy of
+// the License at <http://www.apache.org/licenses/LICENSE-2.0>
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+// License for the specific language governing permissions and limitations under
+// the License.
 
 //! Byte-confined streaming I/O adapters matching the compile-time bound
 //! guarantees and conventions of [`crate::Confined`].
@@ -21,9 +27,10 @@
 //! - [`ConfinedReader<R, MIN, MAX>`]: bounds the number of bytes read from `R`
 //!   to `MIN..=MAX`.
 //! - [`ConfinedWriter<W, MIN, MAX>`]: bounds the number of bytes written to `W`
-//!   to `MIN..=MAX`, with direct finalization into
-//!   [`crate::Confined<Vec<u8>, MIN, MAX>`] via
-//!   [`ConfinedWriter::into_confined`].
+//!   to `MIN..=MAX`, with direct finalization into [`crate::Confined<Vec<u8>,
+//!   MIN, MAX>`] or [`crate::Confined<VecDeque<u8>, MIN, MAX>`] (including
+//!   bounded seekable [`amplify_io::CursorDeque`] buffers via
+//!   [`ConfinedWriter::cursor_deque`]) via `into_confined`.
 //! - [`ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>`]: bounds both
 //!   read and write byte counts independently on a bidirectional stream `S` and
 //!   integrates with [`amplify_io::SplitIo`] to split into [`ConfinedReader`]
@@ -32,6 +39,16 @@
 //! - Ready-made size aliases (`Tiny*`, `Small*`, `Medium*`, `Large*`,
 //!   `NonEmpty*`) aligned with `confined`'s prefix conventions (`0..=U8MAX`,
 //!   `0..=U16MAX`, `0..=U24MAX`, `0..=U32MAX`, and `1..=MAX`).
+//!
+//! # Accounting & Handle Scope
+//!
+//! Only bytes transferred through a confined adapter are counted and bounded.
+//! Shared references obtained via `as_unconfined`, [`AsRef`],
+//! [`amplify_io::StreamReader::as_stream`],
+//! [`amplify_io::StreamWriter::as_stream`], or OS descriptor/socket traits can
+//! perform uncounted I/O directly on handles such as `&File`, `&TcpStream`, or
+//! `&UnixStream`. Keep underlying handles private when enforcing strict byte
+//! quotas.
 
 mod aliases;
 mod error;
@@ -51,15 +68,17 @@ pub use writer::ConfinedWriter;
 
 #[cfg(test)]
 mod tests {
-    #[cfg(any(unix, target_os = "wasi"))]
-    use std::os::fd::{AsFd, AsRawFd};
     use std::collections::{HashSet, VecDeque};
     use std::error::Error as _;
     use std::io::{BufRead, Cursor, IoSlice, IoSliceMut, Read, Write};
     use std::net::{TcpListener, TcpStream};
+    #[cfg(all(any(unix, target_os = "wasi"), not(miri)))]
+    use std::os::fd::{AsFd, AsRawFd};
     use std::thread;
 
-    use amplify_io::{IoCounter, IoError, IoPair, JoinIoError, NullIo, SplitIo, SplitIoError};
+    use amplify_io::{
+        CursorDeque, IoCounter, IoError, IoPair, JoinIoError, NullIo, SplitIo, SplitIoError,
+    };
     use amplify_num::u24;
 
     use super::*;
@@ -167,10 +186,10 @@ mod tests {
         // Early `try_release` before MIN preserves the confined reader!
         let reader = ConfinedReader::<_, 2, 6>::new(Cursor::new(b"abcd".as_slice()));
         let unfinished = reader.try_release().unwrap_err();
-        assert_eq!(
-            unfinished.error,
-            ConfinedIoError::Undersize { count: 0, min: 2 }
-        );
+        assert_eq!(unfinished.error, ConfinedIoError::Undersize {
+            count: 0,
+            min: 2
+        });
         assert!(unfinished.source().is_some());
         let mut recovered = unfinished.into_stream();
         let mut two = [0u8; 2];
@@ -331,10 +350,10 @@ mod tests {
         pre.write_all(&[5]).unwrap();
         // `pre.count == 1 <= 3`, while `pre.writer.len() == 5 > 3`!
         let pre_err = pre.into_confined().unwrap_err();
-        assert_eq!(
-            pre_err.error,
-            ConfinedIoError::Oversize { count: 5, max: 3 }
-        );
+        assert_eq!(pre_err.error, ConfinedIoError::Oversize {
+            count: 5,
+            max: 3
+        });
         partial_empty_and_flush_check();
     }
 
@@ -345,6 +364,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support TCP sockets")]
     fn confined_io_asymmetric_bounds_split_tcp_and_composition_with_counters() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -417,21 +437,38 @@ mod tests {
 
         let amp_io_err: IoError = over.into();
         assert_eq!(amp_io_err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(ConfinedIoError::from_amplify_error(&amp_io_err), Some(over));
+        let cloned_amp = amp_io_err.clone();
+        assert_eq!(ConfinedIoError::from_amplify_error(&cloned_amp), Some(over));
+        assert_eq!(amp_io_err, cloned_amp);
+        let shared_io: std::io::Error = cloned_amp.into();
+        let rewrapped = IoError::from(shared_io);
+        assert_eq!(ConfinedIoError::from_amplify_error(&rewrapped), Some(over));
+        drop(rewrapped);
+        let unique_io: std::io::Error = amp_io_err.into();
+        assert_eq!(ConfinedIoError::from_io_error(&unique_io), Some(over));
+        assert_eq!(
+            ConfinedIoError::from_amplify_error(&IoError::from(std::io::ErrorKind::UnexpectedEof)),
+            None
+        );
 
         let conf_err: crate::Error = over.into();
         assert_eq!(conf_err, crate::Error::Oversize { len: 9, max_len: 8 });
 
         let under = ConfinedIoError::Undersize { count: 1, min: 4 };
-        assert!(under
-            .to_string()
-            .contains("less than lower confinement boundary"));
-        assert!(over
-            .to_string()
-            .contains("exceeds upper confinement boundary"));
-        assert_eq!(
-            crate::Error::from(under),
-            crate::Error::Undersize { len: 1, min_len: 4 }
+        assert!(
+            under
+                .to_string()
+                .contains("less than lower confinement boundary")
         );
+        assert!(
+            over.to_string()
+                .contains("exceeds upper confinement boundary")
+        );
+        assert_eq!(crate::Error::from(under), crate::Error::Undersize {
+            len: 1,
+            min_len: 4
+        });
 
         let plain_eof = std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
         assert_eq!(ConfinedIoError::from_io_error(&plain_eof), None);
@@ -446,10 +483,10 @@ mod tests {
         assert!(format!("{unfinished:?}").contains("UnfinishedIoError"));
         assert!(unfinished.source().is_some());
         assert_eq!(ConfinedIoError::from(unfinished), under);
-        assert_eq!(
-            crate::Error::from(unfinished),
-            crate::Error::Undersize { len: 1, min_len: 4 }
-        );
+        assert_eq!(crate::Error::from(unfinished), crate::Error::Undersize {
+            len: 1,
+            min_len: 4
+        });
         let io_from_unf: std::io::Error = unfinished.into();
         assert_eq!(ConfinedIoError::from_io_error(&io_from_unf), Some(under));
         let amp_from_unf: IoError = unfinished.into();
@@ -641,8 +678,8 @@ mod tests {
         );
         rv.reader.overreport_read = Some(10);
         assert_eq!(
-            ConfinedIoError::from_io_error(&rv.read(&mut [0u8; 2]).unwrap_err()),
-            Some(ConfinedIoError::Oversize { count: 10, max: 4 })
+            rv.read(&mut [0u8; 2]).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
         );
         assert_eq!(
             ConfinedIoError::from_io_error(&rv.read(&mut [0u8; 2]).unwrap_err()),
@@ -652,11 +689,10 @@ mod tests {
         rv.reader.overreport_read = Some(10);
         let mut b1 = [0u8; 2];
         assert_eq!(
-            ConfinedIoError::from_io_error(
-                &rv.read_vectored(&mut [IoSliceMut::new(&mut b1)])
-                    .unwrap_err()
-            ),
-            Some(ConfinedIoError::Oversize { count: 10, max: 4 })
+            rv.read_vectored(&mut [IoSliceMut::new(&mut b1)])
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
         );
         rv.reader.read_errors.push_back(std::io::ErrorKind::Other);
         assert_eq!(
@@ -732,8 +768,8 @@ mod tests {
         // 2) overreport on read_to_end
         r_all.reader.overreport_read = Some(9);
         assert_eq!(
-            ConfinedIoError::from_io_error(&r_all.read_to_end(&mut Vec::new()).unwrap_err()),
-            Some(ConfinedIoError::Oversize { count: 9, max: 3 })
+            r_all.read_to_end(&mut Vec::new()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
         );
         // 3) invalid UTF-8 on read_to_string (count becomes 2)
         r_all.reader.data.extend([0xFF, 0xFE]);
@@ -791,6 +827,22 @@ mod tests {
 
         let mut rb3 = ConfinedReader::<_, 0, 2>::new(ScriptedIo::with_data(b""));
         assert_eq!(rb3.fill_buf().unwrap(), b"");
+        let mut untouched = String::from("keep");
+        assert_eq!(rb3.read_to_string(&mut untouched).unwrap(), 0);
+        assert_eq!(untouched, "keep");
+
+        // Vectored batch cap (> 64 slices) skips leading empty slices and caps
+        // forwarded slices to 64.
+        let mut many_reader = TinyReader::new(ScriptedIo::with_data(&[b'x'; 80]));
+        let mut backing = [0u8; 70];
+        let mut empty_lead = [0u8; 0];
+        let mut slices: Vec<IoSliceMut<'_>> = Vec::with_capacity(71);
+        slices.push(IoSliceMut::new(&mut empty_lead));
+        for byte in &mut backing {
+            slices.push(IoSliceMut::new(core::slice::from_mut(byte)));
+        }
+        assert_eq!(many_reader.read_vectored(&mut slices).unwrap(), 64);
+        assert_eq!(many_reader.count(), 64);
     }
 
     #[test]
@@ -827,6 +879,43 @@ mod tests {
         let try_err =
             ConfinedWriter::<Vec<u8>, 0, U64MAX>::try_with_capacity(usize::MAX).unwrap_err();
         assert_eq!(try_err, crate::Error::CapacityExceeded { len: 0 });
+
+        // VecDeque<u8> and CursorDeque<VecDeque<u8>> writers and finalizers.
+        let dq_under = ConfinedWriter::<VecDeque<u8>, 2, 4>::deque()
+            .into_confined()
+            .unwrap_err();
+        let mut dq_writer = dq_under.into_stream();
+        dq_writer.write_all(b"ok!").unwrap();
+        let dq_confined = dq_writer.into_confined().unwrap();
+        assert_eq!(dq_confined.len(), 3);
+        let mut dq_pre = ConfinedWriter::<VecDeque<u8>, 1, 3>::new(VecDeque::from([1, 2, 3]));
+        dq_pre.write_all(&[4]).unwrap();
+        assert_eq!(
+            dq_pre.into_confined().unwrap_err().error,
+            ConfinedIoError::Oversize { count: 4, max: 3 }
+        );
+
+        let cd_under = ConfinedWriter::<CursorDeque<VecDeque<u8>>, 2, 4>::cursor_deque()
+            .into_confined()
+            .unwrap_err();
+        let mut cd_writer = cd_under.into_stream();
+        assert_eq!(cd_writer.as_unconfined().write_limit(), 4);
+        cd_writer.write_all(b"abcd").unwrap();
+        assert_eq!(
+            cd_writer.write(b"!").unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+        let cd_confined = cd_writer.into_confined().unwrap();
+        assert_eq!(cd_confined.iter().copied().collect::<Vec<_>>(), b"abcd");
+
+        let mut seeked = CursorDeque::with_write_limit(VecDeque::new(), 8);
+        seeked.set_position(3);
+        let mut cd_seeked = ConfinedWriter::<_, 1, 3>::new(seeked);
+        cd_seeked.write_all(b"z").unwrap();
+        assert_eq!(
+            cd_seeked.into_confined().unwrap_err().error,
+            ConfinedIoError::Oversize { count: 4, max: 3 }
+        );
 
         // Writer all branches on ConfinedWriter<ScriptedIo, 0, 8>.
         let sw = ScriptedIo {
@@ -881,6 +970,13 @@ mod tests {
         assert_eq!(cw.write_vectored(&[IoSlice::new(b"cd")]).unwrap(), 2);
         cw.flush().unwrap();
         let _ = cw.try_release().unwrap();
+
+        let mut many_writer = TinyWriter::new(ScriptedIo::default());
+        let unit = [b'y'; 1];
+        let mut write_slices = vec![IoSlice::new(&[])];
+        write_slices.extend((0..70).map(|_| IoSlice::new(&unit)));
+        assert_eq!(many_writer.write_vectored(&write_slices).unwrap(), 64);
+        assert_eq!(many_writer.count(), 64);
 
         // ConfinedIo methods, typed counts, BufRead, Read/Write forwarders,
         // SplitIo errors, FDs.
@@ -1043,7 +1139,7 @@ mod tests {
         let mut uf_set = HashSet::new();
         assert!(uf_set.insert(uf1));
 
-        #[cfg(any(unix, target_os = "wasi"))]
+        #[cfg(all(any(unix, target_os = "wasi"), not(miri)))]
         {
             let (pr, pw) = std::io::pipe().unwrap();
             let cr_fd = TinyReader::new(pr);

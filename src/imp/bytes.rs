@@ -75,10 +75,10 @@ mod io {
                 let allowed = (MAX_LEN - bytes.len()).min(chunk.len());
                 let read = read_retry_interrupted(&mut reader, &mut chunk[..allowed])?;
                 if read > allowed {
-                    return Err(map_io_err(Error::Oversize {
-                        len: bytes.len().saturating_add(read),
-                        max_len: MAX_LEN,
-                    }));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "inner reader reported more bytes than requested buffer slice",
+                    ));
                 }
                 if read == 0 {
                     if bytes.len() < MIN_LEN {

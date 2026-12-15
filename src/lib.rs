@@ -54,13 +54,19 @@
 //! its size-changing methods are replaced with the checked ones.
 //!
 //! With `alloc`, aliases such as `TinyVec`, `SmallString` and `NonEmptyVec`
-//! and constructor macros such as `tiny_vec!` and `small_bmap!` are available.
+//! and constructor macros such as `tiny_vec!` and `small_bmap!` are available,
+//! and `io` implements `amplify_io::AsDequeRef` for confined `VecDeque`s. With
+//! `std` and `io` (enabled by default), the `io` module provides byte-confined
+//! streaming readers, writers and splittable bidirectional streams.
 //! Length-limit constants are capped at `usize::MAX` on narrower platforms.
 
 #[cfg(feature = "alloc")]
 pub extern crate alloc;
 #[cfg(feature = "io")]
 /// Re-export of the optional `amplify_io` dependency.
+///
+/// Enable `alloc` for `AsDequeRef` / `AsDequeMut`, or `std` (enabled by
+/// default) for the full `amplify_io` adapter, counter, split and cursor API.
 pub extern crate amplify_io;
 
 #[cfg(feature = "ascii")]
@@ -77,7 +83,7 @@ mod error;
 mod base;
 mod specifics;
 mod imp;
-#[cfg(feature = "io")]
+#[cfg(all(feature = "io", feature = "std"))]
 pub mod io;
 #[cfg(feature = "alloc")]
 mod aliases;

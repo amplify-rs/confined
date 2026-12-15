@@ -1,25 +1,32 @@
-// Rust language amplification library providing multiple generic trait
-// implementations, type wrappers, derive macros and other language enhancements
+// SPDX-License-Identifier: Apache-2.0
 //
-// Written in 2019-2026 by
-//     Dr. Maxim Orlovsky <orlovsky@ubideco.org>
+// Written in 2022-2026 by Dr. Maxim Orlovsky <orlovsky@ubideco.org>
 //
-// To the extent possible under law, the author(s) have dedicated all
-// copyright and related and neighboring rights to this software to
-// the public domain worldwide. This software is distributed without
-// any warranty.
+// Copyright 2022-2026 Laboratories for Ubiquitous and Deterministic Computing,
+// Institute for Distributed and Cognitive Computing (InDCS), Switzerland.
+// All rights reserved.
 //
-// You should have received a copy of the MIT License
-// along with this software.
-// If not, see <https://opensource.org/licenses/MIT>.
+// Copyright (C) 2022-2026 Dr Maxim Orlovsky.
+// All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not
+// use this file except in compliance with the License. You may obtain a copy of
+// the License at <http://www.apache.org/licenses/LICENSE-2.0>
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+// License for the specific language governing permissions and limitations under
+// the License.
 
+use std::collections::VecDeque;
 use std::io;
 #[cfg(any(unix, target_os = "wasi"))]
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 #[cfg(windows)]
 use std::os::windows::io::{AsRawSocket, AsSocket, BorrowedSocket, RawSocket};
 
-use amplify_io::NullIo;
+use amplify_io::{CursorDeque, NullIo};
 use amplify_num::u24;
 
 use super::error::{ConfinedIoError, UnfinishedIoError};
@@ -36,12 +43,22 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// [`Self::release_checked`], or [`Self::into_confined`].
 ///
 /// Mutable access to the wrapped writer and [`io::Seek`] are intentionally
-/// omitted so safe code cannot bypass the byte-transfer confinement invariants.
+/// omitted so safe code cannot bypass the byte-transfer confinement invariants
+/// through `&mut W`. Only bytes transferred through this adapter are counted
+/// and bounded; writing directly via shared handles (such as `&File` or
+/// `&TcpStream` obtained from [`Self::as_unconfined`], [`AsRef`], or OS
+/// descriptor/socket traits) bypasses confinement accounting.
+///
+/// When wrapping [`amplify_io::StreamWriter`] from a split OS socket, dropping
+/// this writer while its paired [`amplify_io::StreamReader`] remains alive only
+/// closes the writer's duplicated descriptor and does not send TCP FIN; call
+/// `shutdown(Shutdown::Write)` explicitly when half-closing.
 ///
 /// # Examples
 ///
 /// ```
 /// use std::io::Write;
+///
 /// use confined::io::{ConfinedWriter, NonEmptyWriter};
 ///
 /// let mut writer = NonEmptyWriter::<Vec<u8>, 4>::vec();
@@ -223,6 +240,9 @@ impl<W, const MIN: usize, const MAX: usize> ConfinedWriter<W, MIN, MAX> {
     }
 
     /// Returns a shared reference to the underlying unconfined writer.
+    ///
+    /// Writes performed directly on shared handles (such as `&File` or
+    /// `&TcpStream`) bypass this adapter's byte counter and bounds.
     #[inline]
     pub const fn as_unconfined(&self) -> &W {
         &self.writer
@@ -357,6 +377,86 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<Vec<u8>, MIN, MAX> {
     }
 }
 
+impl<const MIN: usize, const MAX: usize> ConfinedWriter<VecDeque<u8>, MIN, MAX> {
+    /// Creates a confined in-memory byte deque writer starting from an empty
+    /// [`VecDeque<u8>`], even when `MIN > 0`.
+    #[inline]
+    pub const fn deque() -> Self {
+        Self::new(VecDeque::new())
+    }
+
+    /// Finalizes the confined deque writer into a
+    /// [`Confined<VecDeque<u8>, MIN, MAX>`].
+    ///
+    /// Verifies both that this writer transferred at least `MIN` bytes and that
+    /// the resulting deque's total length lies within `MIN..=MAX` (protecting
+    /// against pre-populated deques passed to [`ConfinedWriter::new`]). On
+    /// failure, returns [`UnfinishedIoError`] preserving `self`.
+    pub fn into_confined(
+        self,
+    ) -> Result<Confined<VecDeque<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
+        if let Err(error) = self.check() {
+            return Err(UnfinishedIoError {
+                stream: self,
+                error,
+            });
+        }
+        let len = self.writer.len();
+        if len > MAX {
+            return Err(UnfinishedIoError {
+                stream: self,
+                error: ConfinedIoError::Oversize {
+                    count: len,
+                    max: MAX,
+                },
+            });
+        }
+        Ok(Confined::try_from(self.writer).expect("verified VecDeque<u8> length fits MIN..=MAX"))
+    }
+}
+
+impl<const MIN: usize, const MAX: usize> ConfinedWriter<CursorDeque<VecDeque<u8>>, MIN, MAX> {
+    /// Creates a confined [`CursorDeque`] writer starting from an empty
+    /// [`VecDeque<u8>`] with its write-end position capped at `MAX` via
+    /// [`CursorDeque::with_write_limit`].
+    #[inline]
+    pub fn cursor_deque() -> Self {
+        let limit = u64::try_from(MAX).unwrap_or(u64::MAX);
+        Self::new(CursorDeque::with_write_limit(VecDeque::new(), limit))
+    }
+
+    /// Finalizes the confined [`CursorDeque`] writer into a
+    /// [`Confined<VecDeque<u8>, MIN, MAX>`].
+    ///
+    /// Verifies both that this writer transferred at least `MIN` bytes and that
+    /// the underlying deque's final length lies within `MIN..=MAX` (protecting
+    /// against pre-populated or seeked cursors passed to
+    /// [`ConfinedWriter::new`]). On failure, returns [`UnfinishedIoError`]
+    /// preserving `self`.
+    pub fn into_confined(
+        self,
+    ) -> Result<Confined<VecDeque<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
+        if let Err(error) = self.check() {
+            return Err(UnfinishedIoError {
+                stream: self,
+                error,
+            });
+        }
+        let len = self.writer.get_ref().len();
+        if len > MAX {
+            return Err(UnfinishedIoError {
+                stream: self,
+                error: ConfinedIoError::Oversize {
+                    count: len,
+                    max: MAX,
+                },
+            });
+        }
+        Ok(Confined::try_from(self.writer.into_inner())
+            .expect("verified CursorDeque VecDeque<u8> length fits MIN..=MAX"))
+    }
+}
+
 impl<W, const MIN: usize, const MAX: usize> From<W> for ConfinedWriter<W, MIN, MAX> {
     #[inline]
     fn from(writer: W) -> Self {
@@ -377,6 +477,8 @@ impl<W, const MIN: usize, const MAX: usize> AsRef<W> for ConfinedWriter<W, MIN, 
         &self.writer
     }
 }
+
+const VECTORED_BATCH_SIZE: usize = 64;
 
 impl<W: io::Write, const MIN: usize, const MAX: usize> io::Write for ConfinedWriter<W, MIN, MAX> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -402,12 +504,15 @@ impl<W: io::Write, const MIN: usize, const MAX: usize> io::Write for ConfinedWri
     }
 
     fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        let Some(first_idx) = bufs.iter().position(|s| !s.is_empty()) else {
+            return Ok(0);
+        };
         let remaining = MAX - self.count;
         let mut total = 0usize;
-        for slice in bufs {
+        for slice in &bufs[first_idx..] {
             let len = slice.len();
             if len > remaining - total {
-                let attempted = bufs
+                let attempted = bufs[first_idx..]
                     .iter()
                     .fold(self.count, |acc, s| acc.saturating_add(s.len()));
                 return Err(ConfinedIoError::Oversize {
@@ -418,11 +523,15 @@ impl<W: io::Write, const MIN: usize, const MAX: usize> io::Write for ConfinedWri
             }
             total += len;
         }
-        if total == 0 {
-            return Ok(0);
-        }
-        let written = self.writer.write_vectored(bufs)?;
-        if written > total {
+        let end = first_idx + (bufs.len() - first_idx).min(VECTORED_BATCH_SIZE);
+        let batch = &bufs[first_idx..end];
+        let batch_total = if end == bufs.len() {
+            total
+        } else {
+            batch.iter().map(|s| s.len()).sum()
+        };
+        let written = self.writer.write_vectored(batch)?;
+        if written > batch_total {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "inner writer reported more bytes than vectored buffer length",

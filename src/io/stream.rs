@@ -1,17 +1,23 @@
-// Rust language amplification library providing multiple generic trait
-// implementations, type wrappers, derive macros and other language enhancements
+// SPDX-License-Identifier: Apache-2.0
 //
-// Written in 2019-2026 by
-//     Dr. Maxim Orlovsky <orlovsky@ubideco.org>
+// Written in 2022-2026 by Dr. Maxim Orlovsky <orlovsky@ubideco.org>
 //
-// To the extent possible under law, the author(s) have dedicated all
-// copyright and related and neighboring rights to this software to
-// the public domain worldwide. This software is distributed without
-// any warranty.
+// Copyright 2022-2026 Laboratories for Ubiquitous and Deterministic Computing,
+// Institute for Distributed and Cognitive Computing (InDCS), Switzerland.
+// All rights reserved.
 //
-// You should have received a copy of the MIT License
-// along with this software.
-// If not, see <https://opensource.org/licenses/MIT>.
+// Copyright (C) 2022-2026 Dr Maxim Orlovsky.
+// All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not
+// use this file except in compliance with the License. You may obtain a copy of
+// the License at <http://www.apache.org/licenses/LICENSE-2.0>
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+// License for the specific language governing permissions and limitations under
+// the License.
 
 use std::io;
 #[cfg(any(unix, target_os = "wasi"))]
@@ -43,10 +49,20 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// [`ConfinedWriter<S::Writer, WRITE_MIN, WRITE_MAX>`] while preserving exact
 /// transferred byte counts and bounds across splits and rejoins.
 ///
+/// Only transfers through this adapter (or its split halves) are counted and
+/// bounded. Shared references returned by [`Self::as_unconfined`] or [`AsRef`],
+/// OS descriptor/socket accessors, and [`amplify_io::StreamReader::as_stream`]
+/// / [`amplify_io::StreamWriter::as_stream`] on split sockets can perform
+/// uncounted I/O outside confinement. Splitting an owned OS stream duplicates
+/// its descriptor via `try_clone()`, and dropping the writer half while the
+/// reader half remains alive does not send TCP FIN without an explicit
+/// `shutdown(Shutdown::Write)`.
+///
 /// # Examples
 ///
 /// ```
 /// use std::io::{Read, Write};
+///
 /// use confined::amplify_io::{IoPair, SplitIo};
 /// use confined::io::ConfinedIo;
 ///
@@ -85,12 +101,12 @@ pub struct ConfinedIo<
 }
 
 impl<
-        S,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     const ASSERT_BOUNDS: () = {
         assert!(
@@ -401,6 +417,9 @@ impl<
     }
 
     /// Returns a shared reference to the underlying unconfined stream.
+    ///
+    /// I/O performed directly on shared handles (such as `&TcpStream` or
+    /// `&UnixStream`) bypasses this adapter's byte counters and bounds.
     #[inline]
     pub const fn as_unconfined(&self) -> &S {
         &self.stream
@@ -471,12 +490,8 @@ impl<S, const READ_MAX: usize, const WRITE_MAX: usize>
     }
 }
 
-impl<
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > ConfinedIo<NullIo, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+impl<const READ_MIN: usize, const READ_MAX: usize, const WRITE_MIN: usize, const WRITE_MAX: usize>
+    ConfinedIo<NullIo, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     /// Creates a confined no-op bidirectional stream backed by [`NullIo`].
     #[inline]
@@ -486,13 +501,13 @@ impl<
 }
 
 impl<
-        R,
-        W,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > ConfinedIo<IoPair<R, W>, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    R,
+    W,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> ConfinedIo<IoPair<R, W>, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     /// Wraps an independent `reader` and `writer` as a confined [`IoPair`].
     #[inline]
@@ -533,12 +548,12 @@ impl<
 }
 
 impl<
-        S,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > From<S> for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> From<S> for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     #[inline]
     fn from(stream: S) -> Self {
@@ -547,12 +562,12 @@ impl<
 }
 
 impl<
-        S: Default,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > Default for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: Default,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> Default for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     #[inline]
     fn default() -> Self {
@@ -561,13 +576,13 @@ impl<
 }
 
 impl<
-        R,
-        W,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > From<ConfinedIo<IoPair<R, W>, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>>
+    R,
+    W,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> From<ConfinedIo<IoPair<R, W>, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>>
     for IoPair<ConfinedReader<R, READ_MIN, READ_MAX>, ConfinedWriter<W, WRITE_MIN, WRITE_MAX>>
 {
     #[inline]
@@ -578,12 +593,12 @@ impl<
 }
 
 impl<
-        S,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > AsRef<S> for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> AsRef<S> for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     #[inline]
     fn as_ref(&self) -> &S {
@@ -592,12 +607,12 @@ impl<
 }
 
 impl<
-        S: io::Read,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > io::Read for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: io::Read,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> io::Read for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut reader = ConfinedReader::<&mut S, READ_MIN, READ_MAX> {
@@ -651,12 +666,12 @@ impl<
 }
 
 impl<
-        S: io::BufRead,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > io::BufRead for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: io::BufRead,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> io::BufRead for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         fill_buf_confined::<S, READ_MIN, READ_MAX>(&mut self.stream, self.read_count)
@@ -670,12 +685,12 @@ impl<
 }
 
 impl<
-        S: io::Write,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > io::Write for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: io::Write,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> io::Write for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let mut writer = ConfinedWriter::<&mut S, WRITE_MIN, WRITE_MAX> {
@@ -704,12 +719,12 @@ impl<
 }
 
 impl<
-        S: SplitIo,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > SplitIo for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: SplitIo,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> SplitIo for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     type Reader = ConfinedReader<S::Reader, READ_MIN, READ_MAX>;
     type Writer = ConfinedWriter<S::Writer, WRITE_MIN, WRITE_MAX>;
@@ -750,12 +765,12 @@ impl<
 
 #[cfg(any(unix, target_os = "wasi"))]
 impl<
-        S: AsFd,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > AsFd for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: AsFd,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> AsFd for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.stream.as_fd()
@@ -764,12 +779,12 @@ impl<
 
 #[cfg(any(unix, target_os = "wasi"))]
 impl<
-        S: AsRawFd,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > AsRawFd for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: AsRawFd,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> AsRawFd for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn as_raw_fd(&self) -> RawFd {
         self.stream.as_raw_fd()
@@ -778,12 +793,12 @@ impl<
 
 #[cfg(windows)]
 impl<
-        S: AsSocket,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > AsSocket for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: AsSocket,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> AsSocket for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn as_socket(&self) -> BorrowedSocket<'_> {
         self.stream.as_socket()
@@ -792,12 +807,12 @@ impl<
 
 #[cfg(windows)]
 impl<
-        S: AsRawSocket,
-        const READ_MIN: usize,
-        const READ_MAX: usize,
-        const WRITE_MIN: usize,
-        const WRITE_MAX: usize,
-    > AsRawSocket for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+    S: AsRawSocket,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> AsRawSocket for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
 {
     fn as_raw_socket(&self) -> RawSocket {
         self.stream.as_raw_socket()

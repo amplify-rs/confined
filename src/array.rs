@@ -24,7 +24,6 @@
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
-use core::array;
 use core::borrow::{Borrow, BorrowMut};
 #[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
 use core::fmt::{self, Debug, Display, Formatter, LowerHex, UpperHex};
@@ -32,14 +31,14 @@ use core::ops::{
     BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Index, IndexMut, Not, Range,
     RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive,
 };
-use core::slice;
 #[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
 use core::str::FromStr;
+use core::{array, slice};
 
 #[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
 use amplify_num::hex::{self, FromHex, ToHex};
-pub use collections::FromSliceError;
 use collections::ByteArray;
+pub use collections::FromSliceError;
 
 /// Wrapper type for all array-based bytes implementing many important
 /// traits, so types based on it can simply derive their implementations.
@@ -704,8 +703,13 @@ mod test {
             })
         );
         let generic: Bytes4 = <Bytes4 as ByteArray<4>>::from_byte_array([1, 2, 3, 4]);
-        assert_eq!(<Bytes4 as ByteArray<4>>::to_byte_array(&generic), [1, 2, 3, 4]);
-        assert_eq!(<Bytes4 as ByteArray<4>>::from_slice([1, 2, 3, 4]), Ok(generic));
+        assert_eq!(<Bytes4 as ByteArray<4>>::to_byte_array(&generic), [
+            1, 2, 3, 4
+        ]);
+        assert_eq!(
+            <Bytes4 as ByteArray<4>>::from_slice([1, 2, 3, 4]),
+            Ok(generic)
+        );
     }
 
     #[test]
