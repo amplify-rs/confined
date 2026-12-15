@@ -155,19 +155,19 @@ No downstream `[patch]` is needed: `collections` imports `collections-traits`
 
 ### Cargo features
 
-| Feature       |  Default  | What it adds                                                                                                                                                              |
-|---------------|:---------:|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies                                  |
-| `alloc`       | via `std` | Allocating collections such as `Vec`, `String`, trees, lists and heaps, usable without `std`                                                                              |
-| `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc`                                  |
-| `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                                                          |
-| `ascii`       |    no     | Implies `alloc`; `AsciiString`, `AsciiError`, and the `confined::ascii` re-export                                                                                         |
-| `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                                                  |
-| `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                                                 |
-| `heapless`    |    no     | Fixed-capacity collections and the `confined::heapless` re-export; no allocator required                                                                                  |
-| `serde`       |    no     | `Serialize` / `Deserialize` when the inner collection supports them; does not itself enable `alloc` or ASCII serialization                                                |
-| `ascii-serde` |    no     | Enables `ascii`, `serde`, `std` and `ascii/serde` for ASCII serialization                                                                                                 |
-| `all`         |    no     | Everything above, including the std-only `ascii-serde` integration                                                                                                        |
+| Feature       |  Default  | What it adds                                                                                                                             |
+|---------------|:---------:|------------------------------------------------------------------------------------------------------------------------------------------|
+| `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies |
+| `alloc`       | via `std` | Allocating collections such as `Vec`, `String`, trees, lists and heaps, usable without `std`                                             |
+| `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc` |
+| `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                         |
+| `ascii`       |    no     | Implies `alloc`; `AsciiString`, `AsciiError`, and the `confined::ascii` re-export                                                        |
+| `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                 |
+| `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                |
+| `heapless`    |    no     | Fixed-capacity collections and the `confined::heapless` re-export; no allocator required                                                 |
+| `serde`       |    no     | `Serialize` / `Deserialize` when the inner collection supports them; does not itself enable `alloc` or ASCII serialization               |
+| `ascii-serde` |    no     | Enables `ascii`, `serde`, `std` and `ascii/serde` for ASCII serialization                                                                |
+| `all`         |    no     | Everything above, including the std-only `ascii-serde` integration                                                                       |
 
 Default features are `std` + `hex`. With `default-features = false`, the core
 wrapper needs neither `std` nor `alloc`. `heapless`, `serde` and `hex`, alone
@@ -655,10 +655,10 @@ use std::io::Cursor;
 
 use confined::Confined;
 
-let payload = Confined::<Vec<u8>, 1, 8>::try_from_read(Cursor::new(b"frame"))?;
+let payload = Confined::<Vec<u8>, 1, 8 >::try_from_read(Cursor::new(b"frame")) ?;
 assert_eq!(payload.as_slice(), b"frame");
 
-let text = Confined::<String, 1, 8>::try_from_read(Cursor::new("añ€"))?;
+let text = Confined::<String, 1, 8 >::try_from_read(Cursor::new("añ€")) ?;
 assert_eq!(text.as_str(), "añ€");
 # }
 Ok::<(), std::io::Error>(())
@@ -666,7 +666,7 @@ Ok::<(), std::io::Error>(())
 
 Stateful byte-counting stream adapters (`ConfinedReader`, `ConfinedWriter` and
 `ConfinedIo`), integrated with `amplify_io` counters, `SplitIo`, `IoError` and
-`CursorDeque`, live in the companion [`confined_io`](./confined_io/README.md)
+`CursorDeque`, live in the companion [`confined_io`](io/README.md)
 workspace crate. To read or seek over an existing confined `VecDeque<T>` with
 `amplify_io::CursorDeque`, borrow the inner deque via
 `CursorDeque::new(deque.as_unconfined())` so confinement bounds remain
@@ -746,24 +746,24 @@ package is imported as `collections`: `CollectionBase` owns `Item`,
 `CollectionMap` and `CollectionEntry` are separate, so map mutation does not
 require entry support. Sets use `CollectionSet` where available.
 
-| Collection                                                      | Feature     | Checked methods specific to it                                                                                       |
-|-----------------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------------|
-| `Vec<T, A>`                                                     | `alloc`     | `as_slice`, `into_vec`, `iter`, `remove`, `pop`¹; `from_array`, `try_from_slice`, `from_slice_checked` with `Global` |
+| Collection                                                      | Feature     | Checked methods specific to it                                                                                                 |
+|-----------------------------------------------------------------|-------------|--------------------------------------------------------------------------------------------------------------------------------|
+| `Vec<T, A>`                                                     | `alloc`     | `as_slice`, `into_vec`, `iter`, `remove`, `pop`¹; `from_array`, `try_from_slice`, `from_slice_checked` with `Global`           |
 | `Vec<u8, A>`                                                    | `alloc`     | `std::io::Write`, `try_from_read_in`, `try_from_read` (`std`); `LowerHex`, `UpperHex` (`hex`); `FromHex` (`hex`, `A: Default`) |
-| `String`                                                        | `alloc`     | `TryFrom<&str>`, `FromStr`, `try_from_read` (`std`), `remove`, `pop`¹                                                           |
-| `AsciiString`                                                   | `ascii`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                                    |
-| `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹                                                                   |
-| `LinkedList<T>`                                                 | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹                                                       |
-| `BinaryHeap<T>`                                                 | `alloc`     | `pop`¹; generic `push` / `extend` with `T: Ord`                                                                      |
-| `BTreeSet<T>`                                                   | `alloc`     | `remove`, `take`                                                                                                     |
-| `HashSet<T, S>`                                                 | `std`       | `remove`, `take`                                                                                                     |
-| `IndexSet<T, S>`                                                | `indexmap`  | `remove`, `take`                                                                                                     |
-| `BTreeMap<K, V>`                                                | `alloc`     | `remove`, `remove_entry`, `pop_first`, `pop_last`, `append`, `split_off`, `range_mut`, `into_keys`, `into_values`    |
-| `HashMap<K, V, S>`                                              | `std`       | `remove`, `remove_entry`, `reserve`, `shrink_to_fit`, `shrink_to`, `into_keys`, `into_values`, `drain`¹              |
-| `IndexMap<K, V, S>`                                             | `indexmap`  | `remove`, `into_keys`, `into_values`                                                                                 |
-| `hashbrown::HashMap<K, V, S, A>`, `HashSet<T, S, A>`            | `hashbrown` | Custom hashers and allocators; fallible native capacity handling                                                     |
-| `heapless::Vec<T, N, L>`, `String<N, L>`, `Deque`, `BinaryHeap` | `heapless`  | Fixed-capacity checked mutation without allocation                                                                   |
-| `heapless::IndexSet`, `IndexMap`, `LinearMap`                   | `heapless`  | Fixed-capacity set/map operations; `IndexSet::remove` but no `take`                                                  |
+| `String`                                                        | `alloc`     | `TryFrom<&str>`, `FromStr`, `try_from_read` (`std`), `remove`, `pop`¹                                                          |
+| `AsciiString`                                                   | `ascii`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                                   |
+| `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹                                          |
+| `LinkedList<T>`                                                 | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹                                                                 |
+| `BinaryHeap<T>`                                                 | `alloc`     | `pop`¹; generic `push` / `extend` with `T: Ord`                                                                                |
+| `BTreeSet<T>`                                                   | `alloc`     | `remove`, `take`                                                                                                               |
+| `HashSet<T, S>`                                                 | `std`       | `remove`, `take`                                                                                                               |
+| `IndexSet<T, S>`                                                | `indexmap`  | `remove`, `take`                                                                                                               |
+| `BTreeMap<K, V>`                                                | `alloc`     | `remove`, `remove_entry`, `pop_first`, `pop_last`, `append`, `split_off`, `range_mut`, `into_keys`, `into_values`              |
+| `HashMap<K, V, S>`                                              | `std`       | `remove`, `remove_entry`, `reserve`, `shrink_to_fit`, `shrink_to`, `into_keys`, `into_values`, `drain`¹                        |
+| `IndexMap<K, V, S>`                                             | `indexmap`  | `remove`, `into_keys`, `into_values`                                                                                           |
+| `hashbrown::HashMap<K, V, S, A>`, `HashSet<T, S, A>`            | `hashbrown` | Custom hashers and allocators; fallible native capacity handling                                                               |
+| `heapless::Vec<T, N, L>`, `String<N, L>`, `Deque`, `BinaryHeap` | `heapless`  | Fixed-capacity checked mutation without allocation                                                                             |
+| `heapless::IndexSet`, `IndexMap`, `LinearMap`                   | `heapless`  | Fixed-capacity set/map operations; `IndexSet::remove` but no `take`                                                            |
 
 ¹ Only when `MIN_LEN` is `0`. `std::io::Write` is available for any `MIN_LEN`,
 because writing only appends bytes.
