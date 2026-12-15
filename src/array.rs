@@ -1,0 +1,845 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Written in 2020-2026 by Dr. Maxim Orlovsky <orlovsky@ubideco.org>
+//
+// Copyright 2020-2026 Laboratories for Ubiquitous and Deterministic Computing,
+// Institute for Distributed and Cognitive Computing (InDCS), Switzerland.
+// All rights reserved.
+//
+// Copyright (C) 2020-2026 Dr Maxim Orlovsky.
+// All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not
+// use this file except in compliance with the License. You may obtain a copy of
+// the License at <http://www.apache.org/licenses/LICENSE-2.0>
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+// License for the specific language governing permissions and limitations under
+// the License.
+
+//! Fixed-length array wrapper types with optional hex, serde, and random
+//! generation support.
+
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
+use core::borrow::{Borrow, BorrowMut};
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+use core::fmt::{self, Debug, Display, Formatter, LowerHex, UpperHex};
+use core::ops::{
+    BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Index, IndexMut, Not, Range,
+    RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive,
+};
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+use core::str::FromStr;
+use core::{array, slice};
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+use amplify_num::hex::{self, FromHex, ToHex};
+use collections::ByteArray;
+pub use collections::FromSliceError;
+
+/// Wrapper type for all array-based bytes implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+pub type Bytes<const LEN: usize> = Array<u8, LEN>;
+
+/// Wrapper type for all array-based 32-bit types implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+pub type Bytes4 = Array<u8, 4>;
+
+/// Wrapper type for all array-based 128-bit types implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+pub type Bytes16 = Array<u8, 16>;
+
+/// Wrapper type for all array-based 160-bit types implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+pub type Bytes20 = Array<u8, 20>;
+
+/// Wrapper type for all array-based 256-bit types implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+pub type Bytes32 = Array<u8, 32>;
+
+/// Wrapper type for all array-based 256-bit types implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the reverse
+/// order (like bitcoin SHA256d hash types).
+pub type Bytes32StrRev = Array<u8, 32, true>;
+
+/// Wrapper type for all array-based 512-bit types implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+pub type Bytes64 = Array<u8, 64>;
+
+/// Wrapper type for all fixed arrays implementing many important
+/// traits, so types based on it can simply derive their implementations.
+///
+/// Type keeps data in little-endian byte order and displays them in the same
+/// order (like bitcoin SHA256 single hash type).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Array<T, const LEN: usize, const REVERSE_STR: bool = false>([T; LEN]);
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Array<T, LEN, REVERSE_STR> {
+    /// Constructs array filled with given value.
+    pub fn with_fill(val: T) -> Self
+    where
+        T: Copy,
+    {
+        Self([val; LEN])
+    }
+
+    /// Wraps inner representation into array type.
+    pub const fn from_array(inner: [T; LEN]) -> Self {
+        Self(inner)
+    }
+
+    /// Returns a reference to the wrapped raw array.
+    #[inline]
+    pub const fn as_array(&self) -> &[T; LEN] {
+        &self.0
+    }
+
+    /// Returns a mutable reference to the wrapped raw array.
+    #[inline]
+    pub const fn as_array_mut(&mut self) -> &mut [T; LEN] {
+        &mut self.0
+    }
+
+    /// Unwraps and returns the underlying raw array.
+    #[inline]
+    pub fn into_array(self) -> [T; LEN] {
+        self.0
+    }
+
+    /// Returns slice representation.
+    #[inline]
+    pub fn as_slice(&self) -> &[T] {
+        self.as_ref()
+    }
+
+    /// Returns mutable slice representation.
+    #[inline]
+    pub fn as_slice_mut(&mut self) -> &mut [T] {
+        self.as_mut()
+    }
+
+    /// Returns vector representing internal slice data.
+    #[allow(clippy::wrong_self_convention)]
+    #[cfg(feature = "alloc")]
+    pub fn to_vec(&self) -> Vec<T>
+    where
+        T: Clone,
+    {
+        self.0.to_vec()
+    }
+
+    /// Returns an iterator over the array items.
+    ///
+    /// The iterator yields all items from start to end.
+    pub fn iter(&self) -> slice::Iter<'_, T> {
+        self.0.iter()
+    }
+
+    /// Returns an iterator that allows modifying each value.
+    ///
+    /// The iterator yields all items from start to end.
+    pub fn iter_mut(&mut self) -> slice::IterMut<'_, T> {
+        self.0.iter_mut()
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> Array<u8, LEN, REVERSE_STR> {
+    /// Generates array from `rand::rng` random number generator.
+    #[cfg(feature = "rand")]
+    pub fn random() -> Self {
+        use rand::RngCore;
+        let mut entropy = [0u8; LEN];
+        rand::rng().fill_bytes(&mut entropy);
+        Self(entropy)
+    }
+
+    /// Constructs array filled with zero bytes.
+    pub const fn zero() -> Self {
+        Self([0u8; LEN])
+    }
+
+    /// Constructs a byte array from the slice. Errors if the slice length
+    /// doesn't match `LEN` constant generic.
+    #[inline]
+    pub fn from_slice(slice: impl AsRef<[u8]>) -> Result<Self, FromSliceError> {
+        Self::try_from(slice.as_ref())
+    }
+
+    /// Constructs a byte array from the slice, panicking if the slice length
+    /// doesn't match `LEN` constant generic.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the slice length doesn't match `LEN` constant generic.
+    #[inline]
+    pub fn from_slice_checked(slice: impl AsRef<[u8]>) -> Self {
+        Self::copy_from_slice(slice).expect("slice length not matching type requirements")
+    }
+
+    /// Returns a byte array representation stored in the wrapped type.
+    #[inline]
+    pub const fn to_byte_array(&self) -> [u8; LEN] {
+        self.0
+    }
+
+    /// Constructs [`Array`] type from another type containing raw array.
+    #[inline]
+    pub fn from_byte_array(val: impl Into<[u8; LEN]>) -> Self {
+        Self(val.into())
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> ByteArray<LEN> for Array<u8, LEN, REVERSE_STR> {
+    #[inline]
+    fn from_byte_array(val: impl Into<[u8; LEN]>) -> Self {
+        Self::from_byte_array(val)
+    }
+
+    #[inline]
+    fn from_slice(slice: impl AsRef<[u8]>) -> Result<Self, FromSliceError> {
+        Self::from_slice(slice)
+    }
+
+    #[inline]
+    fn to_byte_array(&self) -> [u8; LEN] {
+        Self::to_byte_array(self)
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> BitAnd for Array<u8, LEN, REVERSE_STR> {
+    type Output = Self;
+
+    fn bitand(mut self, rhs: Self) -> Self::Output {
+        self.bitand_assign(rhs);
+        self
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> BitAndAssign for Array<u8, LEN, REVERSE_STR> {
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0
+            .iter_mut()
+            .zip(rhs)
+            .for_each(|(a, b)| a.bitand_assign(b));
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> BitOr for Array<u8, LEN, REVERSE_STR> {
+    type Output = Self;
+
+    fn bitor(mut self, rhs: Self) -> Self::Output {
+        self.bitor_assign(rhs);
+        self
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> BitOrAssign for Array<u8, LEN, REVERSE_STR> {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0
+            .iter_mut()
+            .zip(rhs)
+            .for_each(|(a, b)| a.bitor_assign(b));
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> BitXor for Array<u8, LEN, REVERSE_STR> {
+    type Output = Self;
+
+    fn bitxor(mut self, rhs: Self) -> Self::Output {
+        self.bitxor_assign(rhs);
+        self
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> BitXorAssign for Array<u8, LEN, REVERSE_STR> {
+    fn bitxor_assign(&mut self, rhs: Self) {
+        self.0
+            .iter_mut()
+            .zip(rhs)
+            .for_each(|(a, b)| a.bitxor_assign(b));
+    }
+}
+
+impl<const LEN: usize, const REVERSE_STR: bool> Not for Array<u8, LEN, REVERSE_STR> {
+    type Output = Self;
+
+    fn not(mut self) -> Self::Output {
+        self.0.iter_mut().for_each(|e| *e = e.not());
+        self
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Array<T, LEN, REVERSE_STR>
+where
+    T: Default + Copy,
+{
+    /// Constructs array by copying from a provided slice. Errors if the
+    /// slice length is not equal to `LEN` elements.
+    pub fn copy_from_slice(slice: impl AsRef<[T]>) -> Result<Self, FromSliceError> {
+        let slice = slice.as_ref();
+        let len = slice.len();
+        if len != LEN {
+            return Err(FromSliceError {
+                actual: len,
+                expected: LEN,
+            });
+        }
+        let mut inner = [T::default(); LEN];
+        inner.copy_from_slice(slice);
+        Ok(Self(inner))
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Default for Array<T, LEN, REVERSE_STR>
+where
+    T: Default + Copy,
+{
+    fn default() -> Self {
+        let inner = [T::default(); LEN];
+        Self(inner)
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> From<[T; LEN]> for Array<T, LEN, REVERSE_STR> {
+    fn from(array: [T; LEN]) -> Self {
+        Array(array)
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> From<Array<T, LEN, REVERSE_STR>> for [T; LEN] {
+    fn from(array: Array<T, LEN, REVERSE_STR>) -> Self {
+        array.0
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> TryFrom<&[T]> for Array<T, LEN, REVERSE_STR>
+where
+    T: Copy + Default,
+{
+    type Error = FromSliceError;
+
+    fn try_from(value: &[T]) -> Result<Self, Self::Error> {
+        <[T; LEN]>::try_from(value)
+            .map_err(|_| FromSliceError {
+                actual: value.len(),
+                expected: LEN,
+            })
+            .map(Self)
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> AsRef<[T]> for Array<T, LEN, REVERSE_STR> {
+    #[inline]
+    fn as_ref(&self) -> &[T] {
+        self.0.as_ref()
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> AsMut<[T]> for Array<T, LEN, REVERSE_STR> {
+    #[inline]
+    fn as_mut(&mut self) -> &mut [T] {
+        self.0.as_mut()
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Borrow<[T]> for Array<T, LEN, REVERSE_STR> {
+    #[inline]
+    fn borrow(&self) -> &[T] {
+        self.0.borrow()
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> BorrowMut<[T]> for Array<T, LEN, REVERSE_STR> {
+    #[inline]
+    fn borrow_mut(&mut self) -> &mut [T] {
+        self.0.borrow_mut()
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<usize> for Array<T, LEN, REVERSE_STR> {
+    type Output = T;
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<Range<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    type Output = [T];
+    #[inline]
+    fn index(&self, index: Range<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<RangeTo<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    type Output = [T];
+    #[inline]
+    fn index(&self, index: RangeTo<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<RangeFrom<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    type Output = [T];
+    #[inline]
+    fn index(&self, index: RangeFrom<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<RangeInclusive<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    type Output = [T];
+    #[inline]
+    fn index(&self, index: RangeInclusive<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<RangeToInclusive<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    type Output = [T];
+    #[inline]
+    fn index(&self, index: RangeToInclusive<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> Index<RangeFull> for Array<T, LEN, REVERSE_STR> {
+    type Output = [T];
+    #[inline]
+    fn index(&self, index: RangeFull) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<usize> for Array<T, LEN, REVERSE_STR> {
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<Range<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    #[inline]
+    fn index_mut(&mut self, index: Range<usize>) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<RangeTo<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    #[inline]
+    fn index_mut(&mut self, index: RangeTo<usize>) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<RangeFrom<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    #[inline]
+    fn index_mut(&mut self, index: RangeFrom<usize>) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<RangeInclusive<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    #[inline]
+    fn index_mut(&mut self, index: RangeInclusive<usize>) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<RangeToInclusive<usize>>
+    for Array<T, LEN, REVERSE_STR>
+{
+    #[inline]
+    fn index_mut(&mut self, index: RangeToInclusive<usize>) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IndexMut<RangeFull>
+    for Array<T, LEN, REVERSE_STR>
+{
+    #[inline]
+    fn index_mut(&mut self, index: RangeFull) -> &mut Self::Output {
+        &mut self.0[index]
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> IntoIterator for Array<T, LEN, REVERSE_STR> {
+    type Item = T;
+    type IntoIter = array::IntoIter<T, LEN>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<T, const LEN: usize, const REVERSE_STR: bool> From<T> for Array<T, LEN, REVERSE_STR>
+where
+    T: Into<[T; LEN]>,
+{
+    fn from(array: T) -> Self {
+        Self(array.into())
+    }
+}
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+impl<const LEN: usize, const REVERSE_STR: bool> Display for Array<u8, LEN, REVERSE_STR> {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        LowerHex::fmt(self, f)
+    }
+}
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+impl<const LEN: usize, const REVERSE_STR: bool> Debug for Array<u8, LEN, REVERSE_STR> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "Array<{}>({})", LEN, self.to_hex())
+    }
+}
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+impl<const LEN: usize, const REVERSE_STR: bool> FromStr for Array<u8, LEN, REVERSE_STR> {
+    type Err = hex::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_hex(s)
+    }
+}
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+impl<const LEN: usize, const REVERSE_STR: bool> FromHex for Array<u8, LEN, REVERSE_STR> {
+    fn from_byte_iter<I>(iter: I) -> Result<Self, hex::Error>
+    where
+        I: Iterator<Item = Result<u8, hex::Error>> + ExactSizeIterator + DoubleEndedIterator,
+    {
+        let mut vec = Vec::<u8>::from_byte_iter(iter)?;
+        if REVERSE_STR {
+            vec.reverse();
+        }
+        if vec.len() != LEN {
+            return Err(hex::Error::InvalidLength(LEN, vec.len()));
+        }
+        let mut id = [0u8; LEN];
+        id.copy_from_slice(&vec);
+        Ok(Array(id))
+    }
+}
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+impl<const LEN: usize, const REVERSE_STR: bool> LowerHex for Array<u8, LEN, REVERSE_STR> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut slice = self.0;
+        if REVERSE_STR {
+            slice.reverse();
+        }
+        if f.alternate() && slice.len() > 8 {
+            write!(
+                f,
+                "{}..{}",
+                slice[..4].to_hex(),
+                slice[(slice.len() - 4)..].to_hex()
+            )
+        } else {
+            f.write_str(&slice.to_hex())
+        }
+    }
+}
+
+#[cfg(all(feature = "hex", any(feature = "std", feature = "alloc")))]
+impl<const LEN: usize, const REVERSE_STR: bool> UpperHex for Array<u8, LEN, REVERSE_STR> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut slice = self.0;
+        if REVERSE_STR {
+            slice.reverse();
+        }
+        if f.alternate() && slice.len() > 8 {
+            write!(
+                f,
+                "{}..{}",
+                slice[..4].to_hex().to_ascii_uppercase(),
+                slice[(slice.len() - 4)..].to_hex().to_ascii_uppercase()
+            )
+        } else {
+            f.write_str(&slice.to_hex().to_ascii_uppercase())
+        }
+    }
+}
+
+#[cfg(all(feature = "serde", feature = "hex", feature = "alloc"))]
+pub(crate) mod serde_helpers {
+    //! Serde serialization helpers
+
+    use alloc::string::String;
+    use core::fmt;
+
+    use amplify_num::hex::{FromHex, ToHex};
+    use serde::de::{SeqAccess, Visitor};
+    use serde::ser::SerializeTuple;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::Array;
+
+    impl<const LEN: usize, const REVERSE_STR: bool> Serialize for Array<u8, LEN, REVERSE_STR> {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            if serializer.is_human_readable() {
+                serializer.serialize_str(&self.to_hex())
+            } else {
+                let mut ser = serializer.serialize_tuple(LEN)?;
+                for byte in &self.0 {
+                    ser.serialize_element(byte)?;
+                }
+                ser.end()
+            }
+        }
+    }
+
+    impl<'de, const LEN: usize, const REVERSE_STR: bool> Deserialize<'de>
+        for Array<u8, LEN, REVERSE_STR>
+    {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            use serde::de::Error;
+            if deserializer.is_human_readable() {
+                String::deserialize(deserializer).and_then(|string| {
+                    Self::from_hex(&string).map_err(|_| D::Error::custom("wrong hex data"))
+                })
+            } else {
+                struct ArrayVisitor<const LEN: usize>;
+
+                impl<'de, const LEN: usize> Visitor<'de> for ArrayVisitor<LEN> {
+                    type Value = [u8; LEN];
+
+                    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        write!(formatter, "an array of length {LEN}")
+                    }
+
+                    fn visit_seq<A>(self, mut seq: A) -> Result<[u8; LEN], A::Error>
+                    where
+                        A: SeqAccess<'de>,
+                    {
+                        let mut arr = [0; LEN];
+                        for (i, el) in arr.iter_mut().enumerate() {
+                            *el = seq
+                                .next_element()?
+                                .ok_or_else(|| Error::invalid_length(i, &self))?;
+                        }
+                        Ok(arr)
+                    }
+                }
+
+                deserializer.deserialize_tuple(LEN, ArrayVisitor).map(Self)
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "alloc", feature = "hex"))]
+mod test {
+    use alloc::format;
+    use alloc::string::ToString;
+    use core::str::FromStr;
+
+    use amplify_num::hex::FromHex;
+
+    use super::*;
+
+    #[test]
+    fn from_slice_returns_a_length_error() {
+        assert_eq!(
+            Array::<u8, 2>::from_slice([1, 2]),
+            Ok(Array::from_array([1, 2]))
+        );
+        assert_eq!(
+            Array::<u8, 2>::from_slice([1]),
+            Err(FromSliceError {
+                actual: 1,
+                expected: 2,
+            })
+        );
+        let generic: Bytes4 = <Bytes4 as ByteArray<4>>::from_byte_array([1, 2, 3, 4]);
+        assert_eq!(<Bytes4 as ByteArray<4>>::to_byte_array(&generic), [
+            1, 2, 3, 4
+        ]);
+        assert_eq!(
+            <Bytes4 as ByteArray<4>>::from_slice([1, 2, 3, 4]),
+            Ok(generic)
+        );
+    }
+
+    #[test]
+    fn test_slice32_str() {
+        let s = "a3401bcceb26201b55978ff705fecf7d8a0a03598ebeccf2a947030b91a0ff53";
+        let slice32 = Bytes32::from_hex(s).unwrap();
+
+        assert_eq!(slice32[0], 0xa3);
+
+        assert_eq!(Bytes32::from_str(s), Ok(slice32));
+
+        assert_eq!(Bytes32::from_hex(&s.to_uppercase()), Ok(slice32));
+        assert_eq!(
+            Bytes32::from_str(&s[..30]),
+            Err(hex::Error::InvalidLength(32, 15))
+        );
+
+        assert_eq!(&slice32.to_string(), s);
+        assert_eq!(format!("{slice32:x}"), s);
+        assert_eq!(format!("{slice32:X}"), s.to_uppercase());
+        assert_eq!(format!("{slice32:?}"), format!("Array<32>({s})"));
+
+        #[cfg(feature = "serde")]
+        {
+            assert_eq!(
+                serde_json::to_string(&slice32).unwrap(),
+                format!(r#""{s}""#)
+            );
+            assert_eq!(
+                serde_json::from_str::<Bytes32>(&format!(r#""{s}""#)).unwrap(),
+                slice32
+            );
+        }
+    }
+
+    #[test]
+    fn test_slice32_rev_str() {
+        let s = "a3401bcceb26201b55978ff705fecf7d8a0a03598ebeccf2a947030b91a0ff53";
+        let slice32 = Bytes32StrRev::from_hex(s).unwrap();
+
+        assert_eq!(slice32[0], 0x53);
+
+        assert_eq!(Bytes32StrRev::from_str(s), Ok(slice32));
+
+        assert_eq!(Bytes32StrRev::from_hex(&s.to_uppercase()), Ok(slice32));
+        assert_eq!(
+            Bytes32StrRev::from_str(&s[..30]),
+            Err(hex::Error::InvalidLength(32, 15))
+        );
+
+        assert_eq!(&slice32.to_string(), s);
+        assert_eq!(format!("{slice32:x}"), s);
+        assert_eq!(format!("{slice32:X}"), s.to_uppercase());
+        assert_eq!(format!("{slice32:?}"), format!("Array<32>({s})"));
+
+        #[cfg(feature = "serde")]
+        {
+            assert_eq!(
+                serde_json::to_string(&slice32).unwrap(),
+                format!(r#""{s}""#)
+            );
+            assert_eq!(
+                serde_json::from_str::<Bytes32StrRev>(&format!(r#""{s}""#)).unwrap(),
+                slice32
+            );
+        }
+    }
+
+    #[test]
+    fn test_encoding() {
+        let s = "a3401bcceb26201b55978ff705fecf7d8a0a03598ebeccf2a947030b91a0ff53";
+        let slice32 = Array::from_hex(s).unwrap();
+
+        let data = [
+            0xa3, 0x40, 0x1b, 0xcc, 0xeb, 0x26, 0x20, 0x1b, 0x55, 0x97, 0x8f, 0xf7, 0x05, 0xfe,
+            0xcf, 0x7d, 0x8a, 0x0a, 0x03, 0x59, 0x8e, 0xbe, 0xcc, 0xf2, 0xa9, 0x47, 0x03, 0x0b,
+            0x91, 0xa0, 0xff, 0x53,
+        ];
+
+        assert_eq!(Bytes32::copy_from_slice(data), Ok(slice32));
+        assert_eq!(
+            Bytes32::copy_from_slice(&data[..30]),
+            Err(FromSliceError {
+                actual: 30,
+                expected: 32
+            })
+        );
+        assert_eq!(&slice32.to_vec(), &data);
+        assert_eq!(&slice32.as_array()[..], &data);
+        assert_eq!(slice32.into_array(), data);
+
+        #[cfg(feature = "rand")]
+        {
+            let _ = Bytes32::random();
+        }
+    }
+
+    #[test]
+    fn alternate_hex_formats_short_arrays_in_full_and_abbreviates_long_arrays() {
+        let empty = Array::<u8, 0>::zero();
+        assert_eq!(format!("{empty:#x}"), "");
+        assert_eq!(format!("{empty:#X}"), "");
+
+        let one = Array::<u8, 1>::from_array([0xab]);
+        assert_eq!(format!("{one:#x}"), "ab");
+        assert_eq!(format!("{one:#X}"), "AB");
+
+        let three = Array::<u8, 3, true>::from_array([0x01, 0x02, 0xab]);
+        assert_eq!(format!("{three:#x}"), "ab0201");
+        assert_eq!(format!("{three:#X}"), "AB0201");
+
+        let four = Bytes4::from_array([0xde, 0xad, 0xbe, 0xef]);
+        assert_eq!(format!("{four:#x}"), "deadbeef");
+        assert_eq!(format!("{four:#X}"), "DEADBEEF");
+
+        let eight = Array::<u8, 8>::from_array([1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(format!("{eight:#x}"), "0102030405060708");
+        assert_eq!(format!("{eight:#X}"), "0102030405060708");
+
+        let nine = Array::<u8, 9>::from_array([1, 2, 3, 4, 0xaa, 6, 7, 8, 0xff]);
+        assert_eq!(format!("{nine:#x}"), "01020304..060708ff");
+        assert_eq!(format!("{nine:#X}"), "01020304..060708FF");
+
+        let s = "a3401bcceb26201b55978ff705fecf7d8a0a03598ebeccf2a947030b91a0ff53";
+        let slice32 = Bytes32::from_hex(s).unwrap();
+        assert_eq!(format!("{slice32:#x}"), "a3401bcc..91a0ff53");
+        assert_eq!(format!("{slice32:#X}"), "A3401BCC..91A0FF53");
+
+        let rev32 = Bytes32StrRev::from_hex(s).unwrap();
+        assert_eq!(format!("{rev32:#x}"), "a3401bcc..91a0ff53");
+        assert_eq!(format!("{rev32:#X}"), "A3401BCC..91A0FF53");
+    }
+}

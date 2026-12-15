@@ -237,7 +237,7 @@ impl<K: Eq + Hash, V, S: BuildHasher, const N: usize, const MIN: usize, const MA
 {
     /// Removes a key while preserving the lower bound.
     pub fn remove(&mut self, key: &K) -> Result<Option<V>, Error> {
-        self.remove_from_map(key, |map, key| map.remove(key))
+        self.remove_from_map(key, |map, key| map.swap_remove(key))
     }
 }
 
@@ -259,7 +259,7 @@ impl<T: Eq + Hash, S: BuildHasher, const N: usize, const MIN: usize, const MAX: 
             return Ok(false);
         }
         self.check_undersize()?;
-        Ok(self.0.remove(item))
+        Ok(self.0.swap_remove(item))
     }
 }
 

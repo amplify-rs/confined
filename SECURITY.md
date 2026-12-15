@@ -6,10 +6,9 @@ the resources used by elements, iterators, hashers and deserializers.
 
 The library uses `#![forbid(unsafe_code)]`. This does not audit dependencies,
 exclude unsafe code inside them, or guarantee absence of logic errors.
-`Cargo.lock` records the tested Git dependency revision for this repository,
-while downstream Git consumers resolve the `develop` branch unless locked in
-their own `Cargo.lock`; neither is an audit result or a statement about
-dependency advisories.
+`Cargo.lock` records the tested crates.io dependency versions for this
+repository; neither `Cargo.lock` nor `#![forbid(unsafe_code)]` is an audit
+result or a statement about dependency advisories.
 
 ## Length and capacity guarantees
 
@@ -149,11 +148,65 @@ and `try_retain` call it once more with a predicate which keeps every entry,
 to let the map repair itself. A custom map must accept this call in the state
 which its own `retain` leaves behind: a second panic there aborts the process.
 
+## Confined I/O and `amplify_io` boundaries
+
+`Confined::<Vec<u8, A>>::try_from_read_in` and
+`Confined::<String>::try_from_read` are provided by `confined` under `std`.
+Stateful stream adapters (`ConfinedReader`, `ConfinedWriter`, `ConfinedIo`,
+`ConfinedIoError`, `UnfinishedIoError`) and `amplify_io` integrations live in
+the companion `confined_io` workspace crate.
+
+- **Streaming byte bounds and inner I/O validation**: `ConfinedReader`,
+  `ConfinedWriter`, `ConfinedIo`, and `Confined::<Vec<u8, A>>::try_from_read_in`
+  reject inner `Read` or `Write` implementations that report more bytes than the
+  requested slice or vectored batch with `io::ErrorKind::InvalidData`. Vectored
+  reads and writes skip leading empty slices and forward at most 64 slices per
+  call to bound per-call work when an inner handle processes one slice at a
+  time. Bulk reads (`ConfinedReader::read_to_end`, `read_to_string`, and
+  `try_from_read_in`) use `try_reserve`, reporting allocation failure as
+  `io::ErrorKind::OutOfMemory`.
+- **Accounting scope**: Only bytes transferred through `ConfinedReader`,
+  `ConfinedWriter`, `ConfinedIo`, or `amplify_io` counters are counted and
+  bounded. Shared references returned by `as_unconfined()`, `AsRef`,
+  `amplify_io::StreamReader::as_stream()`, or `StreamWriter::as_stream()`, as
+  well as OS descriptor/socket traits (`AsFd`/`AsRawFd`, `AsSocket`/`AsRawSocket`),
+  permit direct uncounted I/O (for example, `&File`, `&TcpStream`, and
+  `&UnixStream` implement `Read` and `Write`). Do not expose underlying handles
+  when enforcing strict byte quotas.
+- **`CursorDeque` and confined deques**: `confined` does not depend on
+  `amplify_io` or expose `&mut VecDeque<T>` on `Confined<VecDeque<T>, MIN_LEN,
+  MAX_LEN>`; pass `CursorDeque::new(deque.as_unconfined())` for read/seek access
+  over a confined deque. Seeking past EOF on an unconfined `CursorDeque` is
+  allowed and the next non-empty write zero-pads the gap; use
+  `ConfinedWriter::cursor_deque()` or `CursorDeque::with_write_limit(inner,
+  limit)` for untrusted offsets so writes ending past the limit fail before
+  allocating or mutating. `AsDequeMut` on shared `Rc`, `Arc`, or borrowed `Cow`
+  deques clones the entire buffer via infallible allocation before
+  `try_reserve`; prefer owned `VecDeque<u8>` buffers for fallible reservation.
+- **Stream splitting (`SplitIo`, `StreamReader`, `StreamWriter`, `IoPair`)**:
+  Splitting an owned `TcpStream` or `UnixStream` duplicates its OS descriptor
+  via `try_clone()`, consuming two file descriptors until one half is dropped or
+  rejoined. `StreamReader` and `StreamWriter` are ergonomic directional handles,
+  not read-only or write-only capability boundaries. Dropping `StreamWriter`
+  while `StreamReader` remains alive does not send TCP FIN; call
+  `shutdown(Shutdown::Write)` explicitly when half-closing. Stateful stream
+  splits verify matching split origin in `try_join` / `join`, whereas stateless
+  pairs (`IoPair`, `(R, W)`, `NullIo`) accept any matching halves.
+- **`amplify_io::IoError` snapshots**: Converting a custom `io::Error` (such as
+  `ConfinedIoError`) into `IoError` captures an immutable `(Display, Debug)`
+  comparison snapshot shared across clones for `Eq`, `Ord`, and `Hash`, keeping
+  space proportional to the formatted diagnostic text. Use
+  `ConfinedIoError::from_amplify_error` to inspect `ConfinedIoError` payloads
+  across cloned `IoError` values.
+
 ## Feature and platform boundaries
 
-Default features are `std` + `hex`, and `std` implies `alloc`. With defaults
-disabled, the core wrapper and the `heapless`, `serde` and `hex` features do
-not require allocation. `ascii`, `indexmap` and `hashbrown` imply `alloc`.
+Default features of `confined` are `std` + `hex`, and `std` implies `alloc`.
+With defaults disabled, the core wrapper and the `heapless`, `serde` and `hex`
+features do not require allocation. `ascii`, `indexmap` and `hashbrown` imply
+`alloc`. Stateful streaming I/O lives in the separate `std`-only `confined_io`
+crate, whose default-enabled `confined` feature adds `Confined` collection
+finalization and `confined::Error` conversions.
 
 `ascii` + `serde` compiles without `std`, but does not enable ASCII
 serialization. The separate `ascii-serde` feature enables `ascii/serde` and

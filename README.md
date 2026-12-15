@@ -150,16 +150,17 @@ confined = { git = "https://github.com/rust-amplify/confined" }
 ```
 
 The minimum supported Rust version is 1.100.0; the crate uses edition 2024.
-No downstream `[patch]` is needed. The dependency imported as `collections`
-is the released `collections-traits` 0.1.0 package.
+No downstream `[patch]` is needed: `collections` imports `collections-traits`
+0.2.0 and `amplify_num` is 0.6.0-beta.1 from crates.io.
 
 ### Cargo features
 
 | Feature       |  Default  | What it adds                                                                                                                             |
 |---------------|:---------:|------------------------------------------------------------------------------------------------------------------------------------------|
-| `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io::Write`, and standard-library integration for enabled dependencies             |
+| `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies |
 | `alloc`       | via `std` | Allocating collections such as `Vec`, `String`, trees, lists and heaps, usable without `std`                                             |
 | `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc` |
+| `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                         |
 | `ascii`       |    no     | Implies `alloc`; `AsciiString`, `AsciiError`, and the `confined::ascii` re-export                                                        |
 | `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                 |
 | `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                |
@@ -641,6 +642,42 @@ Checked hex decoding enforces the bound without allocating from untrusted
 iterator size hints. Hex formatting streams to the formatter without an
 intermediate allocation; an output consumer such as `format!` may allocate.
 
+### Bounded streaming I/O
+
+With `std`, `Confined<Vec<u8, A>, MIN, MAX>` and `Confined<String, MIN, MAX>`
+can read a stream to EOF via `try_from_read` (and `try_from_read_in`) while
+enforcing `MIN..=MAX` on the resulting content length (`Vec::try_reserve` and
+the allocator may allocate spare capacity beyond `MAX`, so `MAX` is not a hard
+memory-allocation ceiling):
+
+```rust
+# #[cfg(feature = "std")]
+# {
+use std::io::Cursor;
+
+use confined::Confined;
+
+let payload = Confined::<Vec<u8>, 1, 8 >::try_from_read(Cursor::new(b"frame")) ?;
+assert_eq!(payload.as_slice(), b"frame");
+
+let text = Confined::<String, 1, 8 >::try_from_read(Cursor::new("añ€")) ?;
+assert_eq!(text.as_str(), "añ€");
+# }
+Ok::<(), std::io::Error>(())
+```
+
+Stateful byte-counting stream adapters (`ConfinedReader`, `ConfinedWriter` and
+`ConfinedIo`), integrated with `amplify_io` counters, `SplitIo`, `IoError` and
+`CursorDeque`, live in the companion [`confined_io`](io/README.md)
+workspace crate. To read or seek over an existing confined `VecDeque<T>` with
+`amplify_io::CursorDeque`, borrow the inner deque via
+`CursorDeque::new(deque.as_unconfined())` so confinement bounds remain
+protected; to build a confined deque from seekable writes, use
+`confined_io::ConfinedWriter::cursor_deque()` and finalize with
+`into_confined()`. Only transfers through a confined adapter are counted;
+shared handles, OS descriptors and split socket halves can perform uncounted
+I/O (see [SECURITY.md](./SECURITY.md)).
+
 ### ASCII strings
 
 With the `ascii` feature:
@@ -711,24 +748,24 @@ package is imported as `collections`: `CollectionBase` owns `Item`,
 `CollectionMap` and `CollectionEntry` are separate, so map mutation does not
 require entry support. Sets use `CollectionSet` where available.
 
-| Collection                                                      | Feature     | Checked methods specific to it                                                                                       |
-|-----------------------------------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------------|
-| `Vec<T, A>`                                                     | `alloc`     | `as_slice`, `into_vec`, `iter`, `remove`, `pop`¹; `from_array`, `try_from_slice`, `from_slice_checked` with `Global` |
-| `Vec<u8, A>`                                                    | `alloc`     | `std::io::Write` (`std`); `LowerHex`, `UpperHex` (`hex`); `FromHex` (`hex`, `A: Default`)                            |
-| `String`                                                        | `alloc`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                         |
-| `AsciiString`                                                   | `ascii`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                         |
-| `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹                                |
-| `LinkedList<T>`                                                 | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹                                                       |
-| `BinaryHeap<T>`                                                 | `alloc`     | `pop`¹; generic `push` / `extend` with `T: Ord`                                                                      |
-| `BTreeSet<T>`                                                   | `alloc`     | `remove`, `take`                                                                                                     |
-| `HashSet<T, S>`                                                 | `std`       | `remove`, `take`                                                                                                     |
-| `IndexSet<T, S>`                                                | `indexmap`  | `remove`, `take`                                                                                                     |
-| `BTreeMap<K, V>`                                                | `alloc`     | `remove`, `remove_entry`, `pop_first`, `pop_last`, `append`, `split_off`, `range_mut`, `into_keys`, `into_values`    |
-| `HashMap<K, V, S>`                                              | `std`       | `remove`, `remove_entry`, `reserve`, `shrink_to_fit`, `shrink_to`, `into_keys`, `into_values`, `drain`¹              |
-| `IndexMap<K, V, S>`                                             | `indexmap`  | `remove`, `into_keys`, `into_values`                                                                                 |
-| `hashbrown::HashMap<K, V, S, A>`, `HashSet<T, S, A>`            | `hashbrown` | Custom hashers and allocators; fallible native capacity handling                                                     |
-| `heapless::Vec<T, N, L>`, `String<N, L>`, `Deque`, `BinaryHeap` | `heapless`  | Fixed-capacity checked mutation without allocation                                                                   |
-| `heapless::IndexSet`, `IndexMap`, `LinearMap`                   | `heapless`  | Fixed-capacity set/map operations; `IndexSet::remove` but no `take`                                                  |
+| Collection                                                      | Feature     | Checked methods specific to it                                                                                                 |
+|-----------------------------------------------------------------|-------------|--------------------------------------------------------------------------------------------------------------------------------|
+| `Vec<T, A>`                                                     | `alloc`     | `as_slice`, `into_vec`, `iter`, `remove`, `pop`¹; `from_array`, `try_from_slice`, `from_slice_checked` with `Global`           |
+| `Vec<u8, A>`                                                    | `alloc`     | `std::io::Write`, `try_from_read_in`, `try_from_read` (`std`); `LowerHex`, `UpperHex` (`hex`); `FromHex` (`hex`, `A: Default`) |
+| `String`                                                        | `alloc`     | `TryFrom<&str>`, `FromStr`, `try_from_read` (`std`), `remove`, `pop`¹                                                          |
+| `AsciiString`                                                   | `ascii`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                                   |
+| `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹                                          |
+| `LinkedList<T>`                                                 | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹                                                                 |
+| `BinaryHeap<T>`                                                 | `alloc`     | `pop`¹; generic `push` / `extend` with `T: Ord`                                                                                |
+| `BTreeSet<T>`                                                   | `alloc`     | `remove`, `take`                                                                                                               |
+| `HashSet<T, S>`                                                 | `std`       | `remove`, `take`                                                                                                               |
+| `IndexSet<T, S>`                                                | `indexmap`  | `remove`, `take`                                                                                                               |
+| `BTreeMap<K, V>`                                                | `alloc`     | `remove`, `remove_entry`, `pop_first`, `pop_last`, `append`, `split_off`, `range_mut`, `into_keys`, `into_values`              |
+| `HashMap<K, V, S>`                                              | `std`       | `remove`, `remove_entry`, `reserve`, `shrink_to_fit`, `shrink_to`, `into_keys`, `into_values`, `drain`¹                        |
+| `IndexMap<K, V, S>`                                             | `indexmap`  | `remove`, `into_keys`, `into_values`                                                                                           |
+| `hashbrown::HashMap<K, V, S, A>`, `HashSet<T, S, A>`            | `hashbrown` | Custom hashers and allocators; fallible native capacity handling                                                               |
+| `heapless::Vec<T, N, L>`, `String<N, L>`, `Deque`, `BinaryHeap` | `heapless`  | Fixed-capacity checked mutation without allocation                                                                             |
+| `heapless::IndexSet`, `IndexMap`, `LinearMap`                   | `heapless`  | Fixed-capacity set/map operations; `IndexSet::remove` but no `take`                                                            |
 
 ¹ Only when `MIN_LEN` is `0`. `std::io::Write` is available for any `MIN_LEN`,
 because writing only appends bytes.
@@ -890,6 +927,8 @@ src/                  wrapper, traits, aliases, macros and collection integratio
 tests/                one file per collection and per concern (shared API, traits,
                       aliases, macros, custom collections, panic safety, capacity,
                       out of memory), plus allocator and confinement regressions
+io/                   companion confined_io std streaming I/O crate
+                      (ConfinedReader, ConfinedWriter, ConfinedIo)
 examples/cortex_m.rs  allocator-free Cortex-M startup/link smoke example
 .github/workflows/    build and validation workflows
 ```
@@ -904,12 +943,12 @@ make a claim about unsafe code in dependencies.
 ```console
 cargo check --workspace --all-features
 cargo test --workspace --all-features
-cargo test --doc --all-features
-cargo test --doc --no-default-features
-cargo test --workspace --lib --tests --no-default-features --features heapless,serde,hex
+cargo test --workspace --doc --all-features
+cargo test --workspace --doc --no-default-features
+cargo test -p confined --lib --tests --no-default-features --features heapless,serde,hex
 cargo clippy --workspace --all-features --all-targets -- -D warnings
 cargo +nightly fmt --all
-cargo doc --all-features --open
+cargo doc --workspace --all-features --open
 ```
 
 Formatting needs a nightly toolchain because `.rustfmt.toml` uses unstable

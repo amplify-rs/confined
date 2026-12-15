@@ -33,6 +33,8 @@ jobs:
         run: cargo check --workspace --locked
       - name: All-feature tests and documentation examples
         run: cargo test --workspace --locked --all-features
+      - name: Standalone `confined_io` tests and documentation examples
+        run: cargo test -p confined_io --locked --no-default-features
   no-alloc:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -54,27 +56,27 @@ jobs:
         with:
           toolchain: stable
       - name: Check without allocation
-        run: cargo check --workspace --locked --lib --no-default-features --features "${{ matrix.features }}"
+        run: cargo check -p confined --locked --lib --no-default-features --features "${{ matrix.features }}"
       - name: Test without allocation features
-        run: cargo test --workspace --locked --lib --tests --no-default-features --features "${{ matrix.features }}"
+        run: cargo test -p confined --locked --lib --tests --no-default-features --features "${{ matrix.features }}"
       - name: Reduced-feature documentation examples
-        run: cargo test --locked --doc --no-default-features --features "${{ matrix.features }}"
+        run: cargo test -p confined --locked --doc --no-default-features --features "${{ matrix.features }}"
   features:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        feature: [ std, alloc, hex, ascii, indexmap, hashbrown, heapless, serde, ascii-serde ]
+        feature: [ std, alloc, hex, rand, ascii, indexmap, hashbrown, heapless, serde, ascii-serde ]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
       - name: Test feature ${{ matrix.feature }}
-        run: cargo test --workspace --locked --no-default-features --features=${{ matrix.feature }}
+        run: cargo test -p confined --locked --no-default-features --features=${{ matrix.feature }}
       - name: Check feature ${{ matrix.feature }} with defaults
-        run: cargo check --workspace --locked --features=${{ matrix.feature }}
+        run: cargo check -p confined --locked --features=${{ matrix.feature }}
   feature-powerset:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -87,9 +89,9 @@ jobs:
         with:
           tool: cargo-hack
       # `default` and `all` are convenience aliases; pairwise depth bounds the
-      # 9-feature matrix while exercising every two-feature interaction.
+      # feature matrix while exercising every two-feature interaction.
       - name: Pairwise feature combinations across all targets
-        run: cargo hack check --locked --all-targets --feature-powerset --depth 2 --exclude-features default,all
+        run: cargo hack check --locked --workspace --all-targets --feature-powerset --depth 2 --exclude-features default,all
   cortex-m:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -118,10 +120,10 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - name: Check bare-metal feature combination
-        run: cargo check --locked --lib --target ${{ matrix.target }} --no-default-features --features "${{ matrix.features }}"
+        run: cargo check -p confined --locked --lib --target ${{ matrix.target }} --no-default-features --features "${{ matrix.features }}"
       - name: Link allocator-free startup (not hardware execution)
         if: matrix.features == 'heapless'
-        run: cargo rustc --locked --example cortex_m --target ${{ matrix.target }} --no-default-features --features heapless -- -C panic=abort -C link-arg=-e_start
+        run: cargo rustc -p confined --locked --example cortex_m --target ${{ matrix.target }} --no-default-features --features heapless -- -C panic=abort -C link-arg=-e_start
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -132,13 +134,17 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
       - name: Check Wasm core-only
-        run: cargo check --locked --lib --target wasm32-unknown-unknown --no-default-features
+        run: cargo check -p confined --locked --lib --target wasm32-unknown-unknown --no-default-features
       - name: Check Wasm fixed-capacity
-        run: cargo check --locked --lib --target wasm32-unknown-unknown --no-default-features --features heapless,serde,hex
+        run: cargo check -p confined --locked --lib --target wasm32-unknown-unknown --no-default-features --features heapless,serde,hex
       - name: Check Wasm no-std + alloc
-        run: cargo check --locked --lib --target wasm32-unknown-unknown --no-default-features --features alloc,hex,indexmap,hashbrown,ascii,serde
-      - name: Check Wasm all features
-        run: cargo check --locked --lib --target wasm32-unknown-unknown --all-features
+        run: cargo check -p confined --locked --lib --target wasm32-unknown-unknown --no-default-features --features alloc,hex,indexmap,hashbrown,ascii,serde
+      # `rand` 0.9 (`getrandom` 0.3) requires an explicit JS/custom backend on
+      # `wasm32-unknown-unknown`, so check all non-`rand` features here.
+      - name: Check Wasm std + all non-rand features
+        run: cargo check -p confined --locked --lib --target wasm32-unknown-unknown --no-default-features --features std,hex,ascii-serde,indexmap,hashbrown,heapless,serde
+      - name: Check Wasm `confined_io`
+        run: cargo check -p confined_io --locked --lib --target wasm32-unknown-unknown --all-features
   platforms:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

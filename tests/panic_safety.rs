@@ -345,16 +345,16 @@ mod retain {
     retain_panic_safety!(
         #[cfg_attr(miri, ignore = "`heapless` breaks Stacked Borrows; run with Tree Borrows")]
         heapless_index_map,
-        confined::heapless::IndexMap<u32, u32, std::hash::RandomState, 8>,
-        confined::heapless::IndexMap<u32, Bomb, std::hash::RandomState, 8>
+        heapless::IndexMap<u32, u32, std::hash::RandomState, 8>,
+        heapless::IndexMap<u32, Bomb, std::hash::RandomState, 8>
     );
 
     #[cfg(feature = "heapless")]
     retain_panic_safety!(
         #[cfg_attr(miri, ignore = "`heapless` breaks Stacked Borrows; run with Tree Borrows")]
         heapless_linear_map,
-        confined::heapless::LinearMap<u32, u32, 8>,
-        confined::heapless::LinearMap<u32, Bomb, 8>
+        heapless::LinearMap<u32, u32, 8>,
+        heapless::LinearMap<u32, Bomb, 8>
     );
 }
 

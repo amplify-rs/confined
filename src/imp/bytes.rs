@@ -25,7 +25,107 @@ mod io {
     use alloc::vec::Vec;
     use std::io;
 
-    use crate::Confined;
+    use crate::{Confined, Error};
+
+    fn read_retry_interrupted(reader: &mut impl io::Read, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            match reader.read(buf) {
+                Ok(n) => return Ok(n),
+                Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn map_io_err(err: Error) -> io::Error {
+        let kind = match err {
+            Error::Undersize { .. } | Error::Oversize { .. } => io::ErrorKind::UnexpectedEof,
+            Error::CapacityExceeded { .. } | Error::OutOfBoundary { .. } => {
+                io::ErrorKind::OutOfMemory
+            }
+        };
+        io::Error::new(kind, err)
+    }
+
+    impl<A: Allocator + Default, const MIN_LEN: usize, const MAX_LEN: usize>
+        Confined<Vec<u8, A>, MIN_LEN, MAX_LEN>
+    {
+        /// Reads `reader` to EOF while enforcing `MIN_LEN..=MAX_LEN` on the
+        /// resulting byte length.
+        ///
+        /// `MAX_LEN` bounds content length rather than raw memory allocation:
+        /// `Vec::try_reserve` and the underlying allocator may allocate spare
+        /// capacity beyond `MAX_LEN`, so callers must not treat this method as
+        /// a hard memory-allocation ceiling. Verifying EOF at `MAX_LEN` reads
+        /// one probe byte from `reader` (consumed if `reader` is a borrowed
+        /// handle that continues past `MAX_LEN`).
+        pub fn try_from_read(reader: impl io::Read) -> io::Result<Self> {
+            Self::try_from_read_in(reader, A::default())
+        }
+    }
+
+    impl<A: Allocator, const MIN_LEN: usize, const MAX_LEN: usize>
+        Confined<Vec<u8, A>, MIN_LEN, MAX_LEN>
+    {
+        /// Reads `reader` to EOF using `allocator` while enforcing
+        /// `MIN_LEN..=MAX_LEN` on the resulting byte length.
+        ///
+        /// `MAX_LEN` bounds content length rather than raw memory allocation:
+        /// `Vec::try_reserve` and `allocator` may allocate spare capacity
+        /// beyond `MAX_LEN`, so callers must not treat this method as a hard
+        /// memory-allocation ceiling. Verifying EOF at `MAX_LEN` reads one
+        /// probe byte from `reader` (consumed if `reader` is a borrowed handle
+        /// that continues past `MAX_LEN`).
+        pub fn try_from_read_in(mut reader: impl io::Read, allocator: A) -> io::Result<Self> {
+            const {
+                assert!(
+                    MIN_LEN <= MAX_LEN,
+                    "the lower bound of the confinement exceeds its upper bound"
+                );
+            };
+            let mut bytes = Vec::new_in(allocator);
+            let mut chunk = [0u8; 4096];
+            while bytes.len() < MAX_LEN {
+                let allowed = (MAX_LEN - bytes.len()).min(chunk.len());
+                let read = read_retry_interrupted(&mut reader, &mut chunk[..allowed])?;
+                if read > allowed {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "inner reader reported more bytes than requested buffer slice",
+                    ));
+                }
+                if read == 0 {
+                    if bytes.len() < MIN_LEN {
+                        return Err(map_io_err(Error::Undersize {
+                            len: bytes.len(),
+                            min_len: MIN_LEN,
+                        }));
+                    }
+                    return Self::try_from(bytes).map_err(map_io_err);
+                }
+                bytes
+                    .try_reserve(read)
+                    .map_err(|_| map_io_err(Error::CapacityExceeded { len: bytes.len() }))?;
+                bytes.extend_from_slice(&chunk[..read]);
+            }
+
+            let mut probe = [0u8; 1];
+            let extra = read_retry_interrupted(&mut reader, &mut probe)?;
+            if extra > probe.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "inner reader reported more bytes than requested buffer slice",
+                ));
+            }
+            if extra > 0 {
+                return Err(map_io_err(Error::Oversize {
+                    len: MAX_LEN.saturating_add(extra),
+                    max_len: MAX_LEN,
+                }));
+            }
+            Self::try_from(bytes).map_err(map_io_err)
+        }
+    }
 
     impl<A: Allocator, const MIN_LEN: usize, const MAX_LEN: usize> io::Write
         for Confined<Vec<u8, A>, MIN_LEN, MAX_LEN>

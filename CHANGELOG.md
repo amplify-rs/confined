@@ -22,7 +22,7 @@ resource limitations are documented in [SECURITY.md](./SECURITY.md).
 | `Confined` has no struct-level collection bound; size-aware methods require `ItemLen: collections::CollectionBase`. `Item` is inherited; `Access`, `ViaCollection` and `ViaCollectionAlloc` are removed.                                    | Ordinary custom collections can use `impl ItemLen for MyCollection {}`. Implement `CollectionBase` for `Item`, `item_count`, `push` and `clear`; override length/growth/capacity hooks where needed.                                                           |
 | `Collection` now adds only `with_capacity` and the `Default` / `Extend` / `FromIterator` construction requirements to `CollectionBase`.                                                                                                     | Use `CollectionBase` for basic collection operations instead of unnecessarily requiring construction traits.                                                                                                                                                   |
 | The map API uses `CollectionMap`; `entry()` separately requires `CollectionEntry` and `MapEntry`. Set operations use `CollectionSet` where available.                                                                                       | Entry-less maps can use generic `insert`, `get_mut`, `values_mut` and retention methods. Add `CollectionEntry` only when implementing an entry API.                                                                                                            |
-| Allocation is an explicit `alloc` feature. Default features remain `std` + `hex`; `std`, `ascii`, `indexmap` and `hashbrown` imply `alloc`, but `heapless`, `serde` and `hex` do not.                                                       | With defaults disabled, enable `alloc` for allocating collections. Use `heapless` for fixed-capacity storage without an allocator.                                                                                                                             |
+| Allocation is an explicit `alloc` feature. Default features are `std` + `hex`; `std`, `ascii`, `indexmap` and `hashbrown` imply `alloc`, while `heapless`, `serde` and `hex` do not.                                                         | With defaults disabled, enable `alloc` for allocating collections. Use `heapless` for fixed-capacity storage without an allocator. Stateful streaming I/O lives in the companion `confined_io` crate.                                               |
 | `serde` no longer enables `ascii?/serde`. ASCII serialization now needs `ascii-serde`, which enables `ascii`, `serde`, `std` and `ascii/serde`; `all` includes it.                                                                          | Replace `ascii,serde` with `ascii-serde` when serializing ASCII collections. Bare-metal `ascii` + `serde` builds without ASCII serialization; ASCII 1.1's serde code unconditionally imports `std`.                                                            |
 | `Error` adds `CapacityExceeded { len }` for native capacity/allocation failure.                                                                                                                                                             | Update exhaustive matches and distinguish native capacity failure from the confinement `Oversize` error.                                                                                                                                                       |
 | `with()`, `with_in()` and `with_key_value()` fail to build unless `MIN_LEN <= 1 <= MAX_LEN`. `with()` and `with_in()` also require `MAX_LEN >= MAX_ITEM_LEN` (`char::MAX_LEN_UTF8` for `String`).                                           | Construct a value with a valid length using `try_from` or `parse`.                                                                                                                                                                                             |
@@ -115,6 +115,23 @@ and `cargo test`, but not by `cargo check`.
 
 ### Added
 
+- Companion `confined_io` workspace crate (in `io/`) providing byte-confined
+  streaming I/O and the `confined_io::amplify_io` re-export: `ConfinedReader`
+  (including bounded `Read::read_to_end` and whole-stream `read_to_eof` /
+  `read_to_eof_string`), `ConfinedWriter` (including `vec`, `deque`, and
+  `cursor_deque` backed by `amplify_io::CursorDeque::with_write_limit`),
+  `ConfinedIo` (integrating with `amplify_io::SplitIo` and `IoPair`),
+  `ConfinedIoError` (including `from_io_error` and `from_amplify_error`),
+  `UnfinishedIoError`, and `Tiny*` / `Small*` / `Medium*` / `Large*` /
+  `NonEmpty*` stream aliases. Its optional, default-enabled `confined` feature
+  gates `read_confined`, `read_confined_string`, `into_confined`,
+  `try_with_capacity`, and `From<...> for confined::Error`; confined deques can
+  be borrowed via `CursorDeque::new(deque.as_unconfined())`.
+- `Confined::<Vec<u8, A>, MIN_LEN, MAX_LEN>::try_from_read` and
+  `try_from_read_in`, plus `Confined::<String, MIN_LEN, MAX_LEN>::try_from_read`
+  under `std`.
+- Fixed-length `array` module (`Array`, `Bytes`, `Bytes4`, `Bytes16`, `Bytes20`,
+  `Bytes32`, `Bytes32StrRev`, `Bytes64`) with optional `rand` generation.
 - Allocation-free lower/uppercase hex formatting. Alternate formatting (`#`)
   abbreviates blobs longer than 16 bytes to their first and last eight bytes.
 
@@ -203,9 +220,9 @@ and `cargo test`, but not by `cargo check`.
 
 ### Changed
 
-- The `collections` import aliases the released `collections-traits` 0.1.0
-  package from crates.io. `amplify_num` 0.6.0 is sourced directly from the
-  `develop` branch. Downstream manifests no longer need a `[patch]` section.
+- `collections` imports the released `collections-traits` 0.2.0 package,
+  `amplify_num` is 0.6.0-beta.1, and `confined_io` uses `amplify_io` 0.1.0 from
+  crates.io. Downstream manifests no longer need a `[patch]` section.
 - `HashMap`, `HashSet`, `IndexMap` and `IndexSet` implementations accept
   `S: BuildHasher`; `Default` is needed only by constructors that use it.
   Existing aliases keep their default hasher. Custom-hasher index collections

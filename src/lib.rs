@@ -55,6 +55,11 @@
 //!
 //! With `alloc`, aliases such as `TinyVec`, `SmallString` and `NonEmptyVec`
 //! and constructor macros such as `tiny_vec!` and `small_bmap!` are available.
+//! With `std` (enabled by default), confined byte vectors implement
+//! `std::io::Write` and confined byte vectors and strings can be constructed
+//! from `std::io::Read` streams via `try_from_read`; stateful byte-confined
+//! streaming readers, writers and splittable bidirectional streams are
+//! provided by the companion `confined_io` crate.
 //! Length-limit constants are capped at `usize::MAX` on narrower platforms.
 
 #[cfg(feature = "alloc")]
@@ -69,6 +74,7 @@ pub use collections::hashbrown;
 #[cfg(feature = "heapless")]
 pub use collections::heapless;
 
+pub mod array;
 mod error;
 mod base;
 mod specifics;
@@ -82,6 +88,7 @@ mod macros;
 
 #[cfg(feature = "alloc")]
 pub use aliases::*;
+pub use array::*;
 pub use base::{Confined, Entry, ItemLen};
 pub use error::Error;
 #[cfg(feature = "heapless")]

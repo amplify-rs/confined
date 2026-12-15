@@ -45,12 +45,14 @@ jobs:
         with:
           toolchain: nightly
           components: miri, rust-src
-      # `confined` forbids unsafe code; Miri checks executed paths in tests and
-      # dependencies for undefined behavior.
+      # `confined` and `confined_io` forbid unsafe code; Miri checks executed
+      # paths in tests and dependencies for undefined behavior.
       - name: Run allocator-free tests under Miri
-        run: cargo +nightly miri test --locked --lib --tests --no-default-features --features heapless,serde,hex
-      - name: Run all-feature tests under Miri
-        run: cargo +nightly miri test --locked --all-features
+        run: cargo +nightly miri test --locked -p confined --lib --tests --no-default-features --features heapless,serde,hex
+      - name: Run standalone `confined_io` tests under Miri
+        run: cargo +nightly miri test --locked -p confined_io --no-default-features
+      - name: Run all-feature workspace tests under Miri
+        run: cargo +nightly miri test --locked --workspace --all-features
       # `heapless` 0.9.3 breaks Stacked Borrows inside `Vec::retain_mut` when a
       # panic unwinds through it, before `confined` gets the control back. The
       # tests of that path are ignored by the runs above and executed here
@@ -58,4 +60,4 @@ jobs:
       - name: Run panic-safety tests ignored above under Miri with Tree Borrows
         env:
           MIRIFLAGS: -Zmiri-tree-borrows
-        run: cargo +nightly miri test --locked --all-features --test panic_safety -- --ignored
+        run: cargo +nightly miri test --locked -p confined --all-features --test panic_safety -- --ignored

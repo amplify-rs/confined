@@ -609,3 +609,32 @@ fn io_write_reports_refused_allocations_without_aborting() {
     assert_eq!(allocator.attempts.get(), attempts);
     assert!(bytes.is_empty());
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn try_from_read_in_reports_refused_allocations_without_aborting() {
+    use std::io::{Cursor, ErrorKind};
+
+    let allocator = RefusingAllocator::default();
+    let empty = Confined::<Vec<u8, RefusingAllocator>, 0, 4>::try_from_read_in(
+        Cursor::new(b""),
+        allocator.clone(),
+    )
+    .unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(allocator.attempts.get(), 0);
+
+    let err = Confined::<Vec<u8, RefusingAllocator>, 0, 4>::try_from_read_in(
+        Cursor::new(b"abc"),
+        allocator.clone(),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::OutOfMemory);
+    assert_eq!(
+        err.get_ref()
+            .and_then(|e| e.downcast_ref::<Error>())
+            .copied(),
+        Some(Error::CapacityExceeded { len: 0 })
+    );
+    assert!(allocator.attempts.get() > 0);
+}
