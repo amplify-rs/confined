@@ -267,6 +267,26 @@ mod try_from_read {
     }
 
     #[test]
+    fn non_interrupted_reader_error_is_propagated() {
+        let body_err = Blob::<0, 8>::try_from_read(ScriptedReader {
+            chunks: VecDeque::from([Err(io::Error::from(ErrorKind::BrokenPipe))]),
+            reads: 0,
+        })
+        .unwrap_err();
+        assert_eq!(body_err.kind(), ErrorKind::BrokenPipe);
+
+        let probe_err = Blob::<2, 2>::try_from_read(ScriptedReader {
+            chunks: VecDeque::from([
+                Ok(b"ab".to_vec()),
+                Err(io::Error::from(ErrorKind::ConnectionReset)),
+            ]),
+            reads: 0,
+        })
+        .unwrap_err();
+        assert_eq!(probe_err.kind(), ErrorKind::ConnectionReset);
+    }
+
+    #[test]
     fn overreporting_reader_is_rejected_with_invalid_data() {
         assert_eq!(
             Blob::<0, 16>::try_from_read(OverreportingReader)

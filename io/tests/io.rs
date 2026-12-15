@@ -144,11 +144,14 @@ fn standalone_stream_aliases_errors_and_counters_interoperate() {
         Cursor::new(b"hello".as_slice()),
         WriteCounter::with(Vec::<u8>::new()),
     );
-    let confined_pair: ConfinedIo<_, 2, 8, 2, 8> = ConfinedIo::new(raw_pair);
+    let mut confined_pair: ConfinedIo<_, 2, 8, 2, 8> = ConfinedIo::from(raw_pair);
+    let mut prefix = [0u8; 2];
+    confined_pair.read_exact(&mut prefix).unwrap();
+    assert_eq!(&prefix, b"he");
     let (mut r_half, mut w_half) = confined_pair.split().unwrap();
     let mut msg = String::new();
     r_half.read_to_string(&mut msg).unwrap();
-    assert_eq!(msg, "hello");
+    assert_eq!(msg, "llo");
     w_half.write_all(b"ack").unwrap();
     let rejoined = ConfinedIo::<IoCounter<IoPair<_, _>>, 2, 8, 2, 8>::join(r_half, w_half);
     assert_eq!(rejoined.counts(), (5, 3));
