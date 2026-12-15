@@ -274,6 +274,12 @@ mod try_from_read {
                 .kind(),
             ErrorKind::InvalidData
         );
+        assert_eq!(
+            Blob::<0, 0>::try_from_read(OverreportingReader)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 
     #[test]

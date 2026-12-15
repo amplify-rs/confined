@@ -34,11 +34,15 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// `MIN..=MAX`.
 ///
 /// `ConfinedReader` guarantees at compile time that `MIN <= MAX`, caps every
-/// read to the remaining `MAX` allowance without ever reading extra bytes past
-/// `MAX` from the inner reader, and reports [`ConfinedIoError::Oversize`] (via
-/// [`io::ErrorKind::UnexpectedEof`]) when an operation attempts to read past
-/// `MAX` or [`ConfinedIoError::Undersize`] if the inner stream reaches EOF
-/// before `MIN` bytes have been transferred.
+/// bounded adapter read (including [`io::Read::read_to_end`] and
+/// [`io::Read::read_to_string`]) to the remaining `MAX` allowance without ever
+/// reading extra bytes past `MAX` from the inner reader, and reports
+/// [`ConfinedIoError::Oversize`] (via [`io::ErrorKind::UnexpectedEof`]) when an
+/// operation attempts to read past `MAX` or [`ConfinedIoError::Undersize`] if
+/// the inner stream reaches EOF before `MIN` bytes have been transferred. To
+/// consume a whole stream to EOF and reject trailing bytes past `MAX`, use
+/// [`Self::read_to_eof`], [`Self::read_to_eof_string`], or (with the
+/// `confined` feature) `read_confined` and `read_confined_string`.
 ///
 /// Mutable access to the wrapped reader and [`io::Seek`] are intentionally
 /// omitted so safe code cannot bypass the byte-transfer confinement invariants
@@ -148,6 +152,7 @@ impl<R, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     /// Fails to compile unless `MAX <= U16MAX`.
     #[inline]
     pub const fn count_u16(&self) -> u16 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 MAX <= U16MAX,
@@ -162,6 +167,7 @@ impl<R, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     /// Fails to compile unless `MAX <= U24MAX`.
     #[inline]
     pub const fn count_u24(&self) -> u24 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 MAX <= U24MAX,
@@ -176,6 +182,7 @@ impl<R, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     /// Fails to compile unless `MAX <= U32MAX`.
     #[inline]
     pub const fn count_u32(&self) -> u32 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 MAX <= U32MAX,
@@ -332,28 +339,88 @@ impl<R, const MAX: usize> ConfinedReader<R, ZERO, MAX> {
     }
 }
 
-#[cfg(feature = "confined")]
 impl<R: io::Read, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
-    /// Reads `reader` to EOF while enforcing `MIN..=MAX` in streaming fashion,
-    /// returning a [`confined::Confined`] byte vector without ever allocating
-    /// beyond `MAX`.
-    pub fn read_confined(reader: R) -> io::Result<confined::Confined<Vec<u8>, MIN, MAX>> {
-        let mut confined_reader = Self::new(reader);
-        let mut bytes = Vec::new();
-        io::Read::read_to_end(&mut confined_reader, &mut bytes)?;
-        Ok(confined::Confined::try_from(bytes)
-            .expect("ConfinedReader::read_to_end verified MIN..=MAX bounds"))
+    /// Consumes this reader to EOF while enforcing `MIN..=MAX`, appending the
+    /// transferred bytes to `buf`.
+    ///
+    /// Unlike [`io::Read::read_to_end`] (which stops at `MAX` without reading
+    /// past the confinement bound), verifying that the underlying stream has
+    /// ended at `MAX` reads one additional probe byte from `R`. If `R`
+    /// continues past `MAX`, that probe byte is consumed from `R` and
+    /// [`ConfinedIoError::Oversize`] (wrapped in [`io::Error`]) is returned.
+    ///
+    /// `MAX` bounds transferred content length rather than raw memory
+    /// allocation: `Vec::try_reserve` and the allocator may allocate spare
+    /// capacity beyond `MAX`.
+    pub fn read_to_eof(mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+        let appended = io::Read::read_to_end(&mut self, buf)?;
+        if self.count == MAX {
+            let mut probe = [0u8; 1];
+            let extra = read_retry_interrupted(&mut self.reader, &mut probe)?;
+            if extra > probe.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "inner reader reported more bytes than requested buffer slice",
+                ));
+            }
+            if extra > 0 {
+                return Err(ConfinedIoError::Oversize {
+                    count: MAX.saturating_add(extra),
+                    max: MAX,
+                }
+                .into());
+            }
+        }
+        Ok(appended)
     }
 
-    /// Reads UTF-8 text from `reader` to EOF while enforcing `MIN..=MAX` byte
-    /// bounds in streaming fashion, returning a [`confined::Confined`]
-    /// [`String`].
+    /// Consumes this reader to EOF while enforcing `MIN..=MAX` byte bounds,
+    /// appending valid UTF-8 text to `buf`.
+    ///
+    /// Valid UTF-8 read prior to an I/O error (including
+    /// [`ConfinedIoError::Oversize`] when the stream continues past `MAX`) is
+    /// appended to `buf` before the error is returned, whereas invalid UTF-8
+    /// leaves `buf` unchanged. Verifying EOF at `MAX` reads one probe byte from
+    /// `R` (see [`Self::read_to_eof`]).
+    ///
+    /// `MAX` bounds UTF-8 byte length rather than raw memory allocation:
+    /// `Vec::try_reserve` and the allocator may allocate spare capacity beyond
+    /// `MAX`.
+    pub fn read_to_eof_string(self, buf: &mut String) -> io::Result<usize> {
+        read_utf8_into(buf, |raw| self.read_to_eof(raw))
+    }
+}
+
+#[cfg(feature = "confined")]
+impl<R: io::Read, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
+    /// Reads `reader` to EOF while enforcing `MIN..=MAX` on the resulting byte
+    /// length, returning a [`confined::Confined`] byte vector.
+    ///
+    /// `MAX` bounds content length rather than raw memory allocation:
+    /// `Vec::try_reserve` and the allocator may allocate spare capacity beyond
+    /// `MAX`, so callers must not treat this method as a hard memory-allocation
+    /// ceiling. Verifying EOF at `MAX` reads one probe byte from `reader`
+    /// (consumed if `reader` is a borrowed handle that continues past `MAX`).
+    pub fn read_confined(reader: R) -> io::Result<confined::Confined<Vec<u8>, MIN, MAX>> {
+        let mut bytes = Vec::new();
+        Self::new(reader).read_to_eof(&mut bytes)?;
+        Ok(confined::Confined::try_from(bytes)
+            .expect("ConfinedReader::read_to_eof verified MIN..=MAX bounds"))
+    }
+
+    /// Reads UTF-8 text from `reader` to EOF while enforcing `MIN..=MAX` on the
+    /// resulting byte length, returning a [`confined::Confined`] [`String`].
+    ///
+    /// `MAX` bounds UTF-8 byte length rather than raw memory allocation:
+    /// `Vec::try_reserve` and the allocator may allocate spare capacity beyond
+    /// `MAX`, so callers must not treat this method as a hard memory-allocation
+    /// ceiling. Verifying EOF at `MAX` reads one probe byte from `reader`
+    /// (consumed if `reader` is a borrowed handle that continues past `MAX`).
     pub fn read_confined_string(reader: R) -> io::Result<confined::Confined<String, MIN, MAX>> {
-        let mut confined_reader = Self::new(reader);
         let mut text = String::new();
-        io::Read::read_to_string(&mut confined_reader, &mut text)?;
+        Self::new(reader).read_to_eof_string(&mut text)?;
         Ok(confined::Confined::try_from(text)
-            .expect("ConfinedReader::read_to_string verified MIN..=MAX byte bounds"))
+            .expect("ConfinedReader::read_to_eof_string verified MIN..=MAX byte bounds"))
     }
 }
 
@@ -406,6 +473,46 @@ fn read_retry_interrupted<R: io::Read>(reader: &mut R, buf: &mut [u8]) -> io::Re
             Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         }
+    }
+}
+
+struct RestoreStringGuard<'a> {
+    dst: &'a mut String,
+    raw: Option<Vec<u8>>,
+    prefix_len: usize,
+}
+
+impl Drop for RestoreStringGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(mut raw) = self.raw.take() {
+            raw.truncate(self.prefix_len);
+            *self.dst = String::from_utf8(raw).expect("original String prefix is valid UTF-8");
+        }
+    }
+}
+
+fn read_utf8_into<F>(buf: &mut String, read_fn: F) -> io::Result<usize>
+where
+    F: FnOnce(&mut Vec<u8>) -> io::Result<usize>,
+{
+    let prefix_len = buf.len();
+    let raw = core::mem::take(buf).into_bytes();
+    let mut guard = RestoreStringGuard {
+        dst: buf,
+        raw: Some(raw),
+        prefix_len,
+    };
+    let res = read_fn(guard.raw.as_mut().expect("guard owns buffer"));
+    let appended_utf8 =
+        core::str::from_utf8(&guard.raw.as_ref().expect("guard owns buffer")[prefix_len..]);
+    match appended_utf8 {
+        Ok(_) => {
+            let full = guard.raw.take().expect("guard owns buffer");
+            *guard.dst =
+                String::from_utf8(full).expect("prefix and appended slice are valid UTF-8");
+            res
+        }
+        Err(err) => res.and_then(|_| Err(io::Error::new(io::ErrorKind::InvalidData, err))),
     }
 }
 
@@ -509,7 +616,11 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
         let mut appended = 0usize;
         let mut chunk = [0u8; 4096];
         while self.count < MAX {
-            let allowed = (MAX - self.count).min(chunk.len());
+            let mut allowed = (MAX - self.count).min(chunk.len());
+            if buf.try_reserve(allowed).is_err() {
+                buf.try_reserve(1)?;
+                allowed = allowed.min(buf.capacity() - buf.len());
+            }
             let read = read_retry_interrupted(&mut self.reader, &mut chunk[..allowed])?;
             if read > allowed {
                 return Err(io::Error::new(
@@ -528,41 +639,14 @@ impl<R: io::Read, const MIN: usize, const MAX: usize> io::Read for ConfinedReade
                 return Ok(appended);
             }
             self.count += read;
-            buf.try_reserve(read)?;
             buf.extend_from_slice(&chunk[..read]);
             appended += read;
-        }
-
-        // At `self.count == MAX`: verify whether the underlying stream has
-        // ended.
-        let mut probe = [0u8; 1];
-        let extra = read_retry_interrupted(&mut self.reader, &mut probe)?;
-        if extra > 0 {
-            return Err(ConfinedIoError::Oversize {
-                count: MAX.saturating_add(extra),
-                max: MAX,
-            }
-            .into());
         }
         Ok(appended)
     }
 
     fn read_to_string(&mut self, buf: &mut String) -> io::Result<usize> {
-        let mut raw = Vec::new();
-        let read = self.read_to_end(&mut raw)?;
-        if read == 0 {
-            return Ok(0);
-        }
-        if buf.is_empty() {
-            *buf = String::from_utf8(raw)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        } else {
-            let text = core::str::from_utf8(&raw)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            buf.try_reserve(text.len())?;
-            buf.push_str(text);
-        }
-        Ok(read)
+        read_utf8_into(buf, |raw| self.read_to_end(raw))
     }
 }
 

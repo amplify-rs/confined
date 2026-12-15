@@ -42,6 +42,7 @@ collections = { package = "collections-traits", version = "0.2.0", default-featu
 amplify_num = { version = "0.6.0-beta.1", default-features = false }
 
 ascii = { version = "1.1.0", default-features = false, optional = true }
+heapless = { version = "0.9.4", default-features = false, optional = true }
 indexmap = { version = "2.14.2", default-features = false, optional = true }
 rand = { version = "0.9.1", optional = true }
 
@@ -62,7 +63,7 @@ rand = ["dep:rand"]
 ascii = ["alloc", "dep:ascii", "ascii/alloc", "collections/ascii"]
 indexmap = ["alloc", "dep:indexmap", "collections/indexmap"]
 hashbrown = ["alloc", "collections/hashbrown"]
-heapless = ["collections/heapless"]
+heapless = ["dep:heapless", "collections/heapless"]
 
 serde = ["dep:serde", "indexmap?/serde"]
 ascii-serde = ["ascii", "serde", "std", "ascii/serde"]

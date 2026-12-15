@@ -138,6 +138,7 @@ impl<W, const MIN: usize, const MAX: usize> ConfinedWriter<W, MIN, MAX> {
     /// Fails to compile unless `MAX <= U16MAX`.
     #[inline]
     pub const fn count_u16(&self) -> u16 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 MAX <= U16MAX,
@@ -152,6 +153,7 @@ impl<W, const MIN: usize, const MAX: usize> ConfinedWriter<W, MIN, MAX> {
     /// Fails to compile unless `MAX <= U24MAX`.
     #[inline]
     pub const fn count_u24(&self) -> u24 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 MAX <= U24MAX,
@@ -166,6 +168,7 @@ impl<W, const MIN: usize, const MAX: usize> ConfinedWriter<W, MIN, MAX> {
     /// Fails to compile unless `MAX <= U32MAX`.
     #[inline]
     pub const fn count_u32(&self) -> u32 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 MAX <= U32MAX,

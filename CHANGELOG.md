@@ -115,17 +115,18 @@ and `cargo test`, but not by `cargo check`.
 
 ### Added
 
-- Companion `confined_io` workspace crate providing byte-confined streaming I/O
-  and the `confined_io::amplify_io` re-export: `ConfinedReader`,
-  `ConfinedWriter` (including `vec`, `deque`, and `cursor_deque` backed by
-  `amplify_io::CursorDeque::with_write_limit`), `ConfinedIo` (integrating with
-  `amplify_io::SplitIo` and `IoPair`), `ConfinedIoError` (including
-  `from_io_error` and `from_amplify_error`), `UnfinishedIoError`, and `Tiny*` /
-  `Small*` / `Medium*` / `Large*` / `NonEmpty*` stream aliases. Its optional,
-  default-enabled `confined` feature gates `read_confined`,
-  `read_confined_string`, `into_confined`, `try_with_capacity`, and
-  `From<...> for confined::Error`; confined deques can be borrowed via
-  `CursorDeque::new(deque.as_unconfined())`.
+- Companion `confined_io` workspace crate (in `io/`) providing byte-confined
+  streaming I/O and the `confined_io::amplify_io` re-export: `ConfinedReader`
+  (including bounded `Read::read_to_end` and whole-stream `read_to_eof` /
+  `read_to_eof_string`), `ConfinedWriter` (including `vec`, `deque`, and
+  `cursor_deque` backed by `amplify_io::CursorDeque::with_write_limit`),
+  `ConfinedIo` (integrating with `amplify_io::SplitIo` and `IoPair`),
+  `ConfinedIoError` (including `from_io_error` and `from_amplify_error`),
+  `UnfinishedIoError`, and `Tiny*` / `Small*` / `Medium*` / `Large*` /
+  `NonEmpty*` stream aliases. Its optional, default-enabled `confined` feature
+  gates `read_confined`, `read_confined_string`, `into_confined`,
+  `try_with_capacity`, and `From<...> for confined::Error`; confined deques can
+  be borrowed via `CursorDeque::new(deque.as_unconfined())`.
 - `Confined::<Vec<u8, A>, MIN_LEN, MAX_LEN>::try_from_read` and
   `try_from_read_in`, plus `Confined::<String, MIN_LEN, MAX_LEN>::try_from_read`
   under `std`.

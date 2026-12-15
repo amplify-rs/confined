@@ -310,16 +310,49 @@ mod tests {
         let _ = reader.release();
         assert_eq!(cursor.position(), 0);
 
-        // read_to_end succeeds at exact MAX=5, fails on MAX+1=6, fails below
-        // MIN=2, and works at 0..=0.
+        // Bounded `read_to_end` caps transfers at `MAX` without consuming any
+        // lookahead byte past `MAX`; `read_to_eof` consumes the reader and
+        // rejects trailing bytes past `MAX`.
         let mut exact_reader = ConfinedReader::<_, 2, 5>::new(PartialStream::new(b"abcde", 2));
         let mut exact_buf = Vec::new();
         assert_eq!(exact_reader.read_to_end(&mut exact_buf).unwrap(), 5);
         assert_eq!(exact_buf.as_slice(), b"abcde");
         assert_eq!(exact_reader.count_u8(), 5);
 
-        let mut oversize_reader = ConfinedReader::<_, 2, 5>::new(PartialStream::new(b"abcdef", 2));
-        let oversize_err = oversize_reader.read_to_end(&mut Vec::new()).unwrap_err();
+        let mut bounded_cursor = Cursor::new(b"abcd".as_slice());
+        let mut bounded_reader = ConfinedReader::<_, 0, 3>::new(&mut bounded_cursor);
+        let mut bounded_buf = Vec::new();
+        assert_eq!(bounded_reader.read_to_end(&mut bounded_buf).unwrap(), 3);
+        assert_eq!(bounded_buf.as_slice(), b"abc");
+        assert_eq!(bounded_reader.count(), 3);
+        assert_eq!(bounded_reader.read_to_end(&mut bounded_buf).unwrap(), 0);
+        let released_cursor = bounded_reader.release();
+        assert_eq!(released_cursor.position(), 3);
+        let mut remainder = Vec::new();
+        released_cursor.read_to_end(&mut remainder).unwrap();
+        assert_eq!(remainder.as_slice(), b"d");
+
+        let mut io_cursor = Cursor::new(b"abcd".as_slice());
+        let mut bounded_io = ConfinedIo::<_, 0, 3, 0, 4>::new(&mut io_cursor);
+        let mut io_buf = Vec::new();
+        assert_eq!(bounded_io.read_to_end(&mut io_buf).unwrap(), 3);
+        assert_eq!(io_buf.as_slice(), b"abc");
+        assert_eq!(bounded_io.read_count(), 3);
+        let released_io_cursor = bounded_io.release();
+        assert_eq!(released_io_cursor.position(), 3);
+
+        let mut eof_exact_buf = Vec::new();
+        assert_eq!(
+            ConfinedReader::<_, 2, 5>::new(PartialStream::new(b"abcde", 2))
+                .read_to_eof(&mut eof_exact_buf)
+                .unwrap(),
+            5
+        );
+        assert_eq!(eof_exact_buf.as_slice(), b"abcde");
+
+        let oversize_err = ConfinedReader::<_, 2, 5>::new(PartialStream::new(b"abcdef", 2))
+            .read_to_eof(&mut Vec::new())
+            .unwrap_err();
         assert_eq!(
             ConfinedIoError::from_io_error(&oversize_err),
             Some(ConfinedIoError::Oversize { count: 6, max: 5 })
@@ -332,13 +365,21 @@ mod tests {
             Some(ConfinedIoError::Undersize { count: 1, min: 2 })
         );
 
-        let mut empty_reader = ConfinedReader::<_, 0, 0>::new(Cursor::new(b"".as_slice()));
+        let mut zero_cursor = Cursor::new(b"x".as_slice());
+        let mut zero_reader = ConfinedReader::<_, 0, 0>::new(&mut zero_cursor);
         let mut empty_buf = Vec::new();
-        assert_eq!(empty_reader.read_to_end(&mut empty_buf).unwrap(), 0);
+        assert_eq!(zero_reader.read_to_end(&mut empty_buf).unwrap(), 0);
         assert!(empty_buf.is_empty());
+        assert_eq!(zero_reader.release().position(), 0);
+        assert_eq!(
+            ConfinedReader::<_, 0, 0>::new(Cursor::new(b"".as_slice()))
+                .read_to_eof(&mut empty_buf)
+                .unwrap(),
+            0
+        );
         assert!(
             ConfinedReader::<_, 0, 0>::new(Cursor::new(b"x".as_slice()))
-                .read_to_end(&mut Vec::new())
+                .read_to_eof(&mut Vec::new())
                 .is_err()
         );
 
@@ -349,6 +390,96 @@ mod tests {
             std::io::ErrorKind::InvalidData
         );
         assert_eq!(prefix, "keep:");
+
+        // `read_to_string` preserves valid UTF-8 read prior to an I/O error
+        // (such as `WouldBlock`), while leaving the destination unchanged on
+        // invalid UTF-8.
+        struct StepReader<'a>(&'a [Result<&'a [u8], std::io::ErrorKind>], usize);
+        impl Read for StepReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(step) = self.0.get(self.1) else {
+                    return Ok(0);
+                };
+                self.1 += 1;
+                match *step {
+                    Ok(bytes) => {
+                        let n = bytes.len().min(buf.len());
+                        buf[..n].copy_from_slice(&bytes[..n]);
+                        Ok(n)
+                    }
+                    Err(kind) => Err(std::io::Error::from(kind)),
+                }
+            }
+        }
+
+        let steps = [
+            Ok(b"ab".as_slice()),
+            Err(std::io::ErrorKind::WouldBlock),
+            Ok(b"cd".as_slice()),
+        ];
+        let mut retry_reader = ConfinedReader::<_, 1, 8>::new(StepReader(&steps, 0));
+        let mut acc = String::from("keep:");
+        assert_eq!(
+            retry_reader.read_to_string(&mut acc).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(acc, "keep:ab");
+        assert_eq!(retry_reader.count(), 2);
+        assert_eq!(retry_reader.read_to_string(&mut acc).unwrap(), 2);
+        assert_eq!(acc, "keep:abcd");
+        assert_eq!(retry_reader.count(), 4);
+
+        let mut empty_acc = String::new();
+        let steps_empty = [Ok(b"hi".as_slice()), Err(std::io::ErrorKind::WouldBlock)];
+        let mut retry_empty = ConfinedReader::<_, 1, 8>::new(StepReader(&steps_empty, 0));
+        assert_eq!(
+            retry_empty
+                .read_to_string(&mut empty_acc)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(empty_acc, "hi");
+
+        let bad_steps = [
+            Ok([0xE2u8, 0x82].as_slice()),
+            Err(std::io::ErrorKind::WouldBlock),
+        ];
+        let mut bad_before_err = ConfinedReader::<_, 1, 8>::new(StepReader(&bad_steps, 0));
+        assert_eq!(
+            bad_before_err.read_to_string(&mut acc).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(acc, "keep:abcd");
+
+        struct PanicAfterByte(bool);
+        impl Read for PanicAfterByte {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.0 {
+                    self.0 = true;
+                    buf[0] = 0xFF;
+                    return Ok(1);
+                }
+                panic!("boom");
+            }
+        }
+        let mut panic_acc = String::from("intact:");
+        let unwind_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut pr = ConfinedReader::<_, 1, 8>::new(PanicAfterByte(false));
+            let _ = pr.read_to_string(&mut panic_acc);
+        }));
+        assert!(unwind_res.is_err());
+        assert_eq!(panic_acc, "intact:");
+
+        let mut eof_str_acc = String::from("head:");
+        let eof_over = ConfinedReader::<_, 1, 3>::new(Cursor::new(b"abcd".as_slice()))
+            .read_to_eof_string(&mut eof_str_acc)
+            .unwrap_err();
+        assert_eq!(
+            ConfinedIoError::from_io_error(&eof_over),
+            Some(ConfinedIoError::Oversize { count: 4, max: 3 })
+        );
+        assert_eq!(eof_str_acc, "head:abc");
     }
 
     #[cfg(feature = "confined")]
@@ -972,8 +1103,8 @@ mod tests {
             r_all.read_to_string(&mut String::new()).unwrap_err().kind(),
             std::io::ErrorKind::InvalidData
         );
-        // 4) probe error and oversize at MAX=3, then ok at MAX=3, and append to
-        //    non-empty String
+        // 4) interrupted retries on read_to_string, bounded stop at MAX=3, and
+        //    read_to_eof probe error + oversize at MAX=3
         let mut r_str = ConfinedReader::<_, 1, 3>::new(ScriptedIo::with_data(b"ok!"));
         r_str
             .reader
@@ -986,19 +1117,36 @@ mod tests {
         let mut prefix = String::from("msg:");
         assert_eq!(r_str.read_to_string(&mut prefix).unwrap(), 3);
         assert_eq!(prefix, "msg:ok!");
-        // At count == 3: probe error, then probe > 0 (Oversize).
-        r_str
+        assert_eq!(r_str.read_to_end(&mut Vec::new()).unwrap(), 0);
+
+        let mut probe_err_io = ScriptedIo::with_data(b"ok!");
+        probe_err_io
+            .read_errors
+            .push_back(std::io::ErrorKind::Interrupted);
+        let mut r_probe_err = ConfinedReader::<_, 1, 3>::new(probe_err_io);
+        let mut three = [0u8; 3];
+        r_probe_err.read_exact(&mut three).unwrap();
+        r_probe_err
             .reader
             .read_errors
             .push_back(std::io::ErrorKind::BrokenPipe);
         assert_eq!(
-            r_str.read_to_end(&mut Vec::new()).unwrap_err().kind(),
+            r_probe_err.read_to_eof(&mut Vec::new()).unwrap_err().kind(),
             std::io::ErrorKind::BrokenPipe
         );
-        r_str.reader.data.extend(b"!");
+        let r_over = ConfinedReader::<_, 1, 3>::new(ScriptedIo::with_data(b"ok!!"));
         assert_eq!(
-            ConfinedIoError::from_io_error(&r_str.read_to_end(&mut Vec::new()).unwrap_err()),
+            ConfinedIoError::from_io_error(&r_over.read_to_eof(&mut Vec::new()).unwrap_err()),
             Some(ConfinedIoError::Oversize { count: 4, max: 3 })
+        );
+        let mut bad_probe = ScriptedIo::with_data(b"");
+        bad_probe.overreport_read = Some(2);
+        assert_eq!(
+            ConfinedReader::<_, 0, 0>::new(bad_probe)
+                .read_to_eof(&mut Vec::new())
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
         );
 
         // BufRead: error, undersize on empty, ok on empty when satisfied,
@@ -1321,7 +1469,10 @@ mod tests {
             let cw_fd = TinyWriter::new(pw);
             assert_eq!(cr_fd.as_raw_fd(), cr_fd.as_fd().as_raw_fd());
             assert_eq!(cw_fd.as_raw_fd(), cw_fd.as_fd().as_raw_fd());
+        }
 
+        #[cfg(all(unix, not(miri)))]
+        {
             let (u1, _u2) = std::os::unix::net::UnixStream::pair().unwrap();
             let cio_fd = TinyIo::new(u1);
             assert_eq!(cio_fd.as_raw_fd(), cio_fd.as_fd().as_raw_fd());

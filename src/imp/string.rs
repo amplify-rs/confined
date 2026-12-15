@@ -126,7 +126,14 @@ mod io {
 
     impl<const MIN_LEN: usize, const MAX_LEN: usize> Confined<String, MIN_LEN, MAX_LEN> {
         /// Reads UTF-8 text from `reader` to EOF while enforcing
-        /// `MIN_LEN..=MAX_LEN` byte bounds without allocating beyond `MAX_LEN`.
+        /// `MIN_LEN..=MAX_LEN` on the resulting byte length.
+        ///
+        /// `MAX_LEN` bounds UTF-8 byte length rather than raw memory
+        /// allocation: `Vec::try_reserve` and the global allocator may allocate
+        /// spare capacity beyond `MAX_LEN`, so callers must not treat this
+        /// method as a hard memory-allocation ceiling. Verifying EOF at
+        /// `MAX_LEN` reads one probe byte from `reader` (consumed if `reader`
+        /// is a borrowed handle that continues past `MAX_LEN`).
         pub fn try_from_read(reader: impl io::Read) -> io::Result<Self> {
             let bytes = Confined::<Vec<u8>, MIN_LEN, MAX_LEN>::try_from_read(reader)?;
             let text = String::from_utf8(bytes.release())

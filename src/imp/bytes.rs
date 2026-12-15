@@ -50,8 +50,15 @@ mod io {
     impl<A: Allocator + Default, const MIN_LEN: usize, const MAX_LEN: usize>
         Confined<Vec<u8, A>, MIN_LEN, MAX_LEN>
     {
-        /// Reads `reader` to EOF while enforcing `MIN_LEN..=MAX_LEN` without
-        /// ever allocating beyond `MAX_LEN`.
+        /// Reads `reader` to EOF while enforcing `MIN_LEN..=MAX_LEN` on the
+        /// resulting byte length.
+        ///
+        /// `MAX_LEN` bounds content length rather than raw memory allocation:
+        /// `Vec::try_reserve` and the underlying allocator may allocate spare
+        /// capacity beyond `MAX_LEN`, so callers must not treat this method as
+        /// a hard memory-allocation ceiling. Verifying EOF at `MAX_LEN` reads
+        /// one probe byte from `reader` (consumed if `reader` is a borrowed
+        /// handle that continues past `MAX_LEN`).
         pub fn try_from_read(reader: impl io::Read) -> io::Result<Self> {
             Self::try_from_read_in(reader, A::default())
         }
@@ -61,7 +68,14 @@ mod io {
         Confined<Vec<u8, A>, MIN_LEN, MAX_LEN>
     {
         /// Reads `reader` to EOF using `allocator` while enforcing
-        /// `MIN_LEN..=MAX_LEN` without ever allocating beyond `MAX_LEN`.
+        /// `MIN_LEN..=MAX_LEN` on the resulting byte length.
+        ///
+        /// `MAX_LEN` bounds content length rather than raw memory allocation:
+        /// `Vec::try_reserve` and `allocator` may allocate spare capacity
+        /// beyond `MAX_LEN`, so callers must not treat this method as a hard
+        /// memory-allocation ceiling. Verifying EOF at `MAX_LEN` reads one
+        /// probe byte from `reader` (consumed if `reader` is a borrowed handle
+        /// that continues past `MAX_LEN`).
         pub fn try_from_read_in(mut reader: impl io::Read, allocator: A) -> io::Result<Self> {
             const {
                 assert!(
@@ -97,6 +111,12 @@ mod io {
 
             let mut probe = [0u8; 1];
             let extra = read_retry_interrupted(&mut reader, &mut probe)?;
+            if extra > probe.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "inner reader reported more bytes than requested buffer slice",
+                ));
+            }
             if extra > 0 {
                 return Err(map_io_err(Error::Oversize {
                     len: MAX_LEN.saturating_add(extra),

@@ -645,8 +645,10 @@ intermediate allocation; an output consumer such as `format!` may allocate.
 ### Bounded streaming I/O
 
 With `std`, `Confined<Vec<u8, A>, MIN, MAX>` and `Confined<String, MIN, MAX>`
-can read a stream to EOF via `try_from_read` (and `try_from_read_in`) without
-allocating past `MAX`:
+can read a stream to EOF via `try_from_read` (and `try_from_read_in`) while
+enforcing `MIN..=MAX` on the resulting content length (`Vec::try_reserve` and
+the allocator may allocate spare capacity beyond `MAX`, so `MAX` is not a hard
+memory-allocation ceiling):
 
 ```rust
 # #[cfg(feature = "std")]
@@ -925,8 +927,8 @@ src/                  wrapper, traits, aliases, macros and collection integratio
 tests/                one file per collection and per concern (shared API, traits,
                       aliases, macros, custom collections, panic safety, capacity,
                       out of memory), plus allocator and confinement regressions
-confined_io/          companion std streaming I/O crate (ConfinedReader,
-                      ConfinedWriter, ConfinedIo)
+io/                   companion confined_io std streaming I/O crate
+                      (ConfinedReader, ConfinedWriter, ConfinedIo)
 examples/cortex_m.rs  allocator-free Cortex-M startup/link smoke example
 .github/workflows/    build and validation workflows
 ```

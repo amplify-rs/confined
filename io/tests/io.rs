@@ -96,14 +96,24 @@ fn standalone_stream_aliases_errors_and_counters_interoperate() {
     assert_eq!(unbounded.count(), 0);
 
     let mut rep = ReadCounter::repeat_with_count(b'z', 10);
+    let mut bounded_four = Vec::new();
+    assert_eq!(
+        ConfinedReader::<_, 1, 4>::new(&mut rep)
+            .read_to_end(&mut bounded_four)
+            .unwrap(),
+        4
+    );
+    assert_eq!(bounded_four.as_slice(), b"zzzz");
+    assert_eq!(rep.count(), 14);
+
     let over = ConfinedReader::<_, 1, 4>::new(&mut rep)
-        .read_to_end(&mut Vec::new())
+        .read_to_eof(&mut Vec::new())
         .unwrap_err();
     assert_eq!(
         ConfinedIoError::from_io_error(&over),
         Some(ConfinedIoError::Oversize { count: 5, max: 4 })
     );
-    assert_eq!(rep.count(), 15);
+    assert_eq!(rep.count(), 19);
 
     let mut zeros = ReadCounter::zeros();
     let mut exact_four = Vec::new();
@@ -261,7 +271,6 @@ fn confined_io_end_to_end_framed_protocol_with_split_and_counters() {
         server_raw.read_exact(&mut req).unwrap();
         assert_eq!(&req, b"HELLO");
         server_raw.write_all(b"WORLD!").unwrap();
-        drop(server_raw);
     });
 
     let client_confined: NonEmptyIo<_, 8> = ConfinedIo::new(client_raw);

@@ -573,7 +573,7 @@ impl<const LEN: usize, const REVERSE_STR: bool> LowerHex for Array<u8, LEN, REVE
         if REVERSE_STR {
             slice.reverse();
         }
-        if f.alternate() {
+        if f.alternate() && slice.len() > 8 {
             write!(
                 f,
                 "{}..{}",
@@ -593,7 +593,7 @@ impl<const LEN: usize, const REVERSE_STR: bool> UpperHex for Array<u8, LEN, REVE
         if REVERSE_STR {
             slice.reverse();
         }
-        if f.alternate() {
+        if f.alternate() && slice.len() > 8 {
             write!(
                 f,
                 "{}..{}",
@@ -805,5 +805,41 @@ mod test {
         {
             let _ = Bytes32::random();
         }
+    }
+
+    #[test]
+    fn alternate_hex_formats_short_arrays_in_full_and_abbreviates_long_arrays() {
+        let empty = Array::<u8, 0>::zero();
+        assert_eq!(format!("{empty:#x}"), "");
+        assert_eq!(format!("{empty:#X}"), "");
+
+        let one = Array::<u8, 1>::from_array([0xab]);
+        assert_eq!(format!("{one:#x}"), "ab");
+        assert_eq!(format!("{one:#X}"), "AB");
+
+        let three = Array::<u8, 3, true>::from_array([0x01, 0x02, 0xab]);
+        assert_eq!(format!("{three:#x}"), "ab0201");
+        assert_eq!(format!("{three:#X}"), "AB0201");
+
+        let four = Bytes4::from_array([0xde, 0xad, 0xbe, 0xef]);
+        assert_eq!(format!("{four:#x}"), "deadbeef");
+        assert_eq!(format!("{four:#X}"), "DEADBEEF");
+
+        let eight = Array::<u8, 8>::from_array([1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(format!("{eight:#x}"), "0102030405060708");
+        assert_eq!(format!("{eight:#X}"), "0102030405060708");
+
+        let nine = Array::<u8, 9>::from_array([1, 2, 3, 4, 0xaa, 6, 7, 8, 0xff]);
+        assert_eq!(format!("{nine:#x}"), "01020304..060708ff");
+        assert_eq!(format!("{nine:#X}"), "01020304..060708FF");
+
+        let s = "a3401bcceb26201b55978ff705fecf7d8a0a03598ebeccf2a947030b91a0ff53";
+        let slice32 = Bytes32::from_hex(s).unwrap();
+        assert_eq!(format!("{slice32:#x}"), "a3401bcc..91a0ff53");
+        assert_eq!(format!("{slice32:#X}"), "A3401BCC..91A0FF53");
+
+        let rev32 = Bytes32StrRev::from_hex(s).unwrap();
+        assert_eq!(format!("{rev32:#x}"), "a3401bcc..91a0ff53");
+        assert_eq!(format!("{rev32:#X}"), "A3401BCC..91A0FF53");
     }
 }

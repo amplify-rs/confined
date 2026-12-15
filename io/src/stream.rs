@@ -187,6 +187,7 @@ impl<
     /// Fails to compile unless `READ_MAX <= U16MAX`.
     #[inline]
     pub const fn read_count_u16(&self) -> u16 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 READ_MAX <= U16MAX,
@@ -201,6 +202,7 @@ impl<
     /// Fails to compile unless `READ_MAX <= U24MAX`.
     #[inline]
     pub const fn read_count_u24(&self) -> u24 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 READ_MAX <= U24MAX,
@@ -215,6 +217,7 @@ impl<
     /// Fails to compile unless `READ_MAX <= U32MAX`.
     #[inline]
     pub const fn read_count_u32(&self) -> u32 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 READ_MAX <= U32MAX,
@@ -243,6 +246,7 @@ impl<
     /// Fails to compile unless `WRITE_MAX <= U16MAX`.
     #[inline]
     pub const fn write_count_u16(&self) -> u16 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 WRITE_MAX <= U16MAX,
@@ -257,6 +261,7 @@ impl<
     /// Fails to compile unless `WRITE_MAX <= U24MAX`.
     #[inline]
     pub const fn write_count_u24(&self) -> u24 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 WRITE_MAX <= U24MAX,
@@ -271,6 +276,7 @@ impl<
     /// Fails to compile unless `WRITE_MAX <= U32MAX`.
     #[inline]
     pub const fn write_count_u32(&self) -> u32 {
+        #[allow(clippy::absurd_extreme_comparisons)]
         const {
             assert!(
                 WRITE_MAX <= U32MAX,
