@@ -22,7 +22,7 @@
 use amplify_io::NullIo;
 
 use super::{ConfinedIo, ConfinedReader, ConfinedWriter};
-pub use crate::{ONE, U8MAX, U16MAX, U24MAX, U32MAX, U40MAX, U48MAX, U56MAX, U64MAX, ZERO};
+use crate::{ONE, U8MAX, U16MAX, U24MAX, U32MAX, U64MAX, ZERO};
 
 /// [`ConfinedReader`] bounded to `0..=U8MAX` (`0..=255` bytes).
 pub type TinyReader<R> = ConfinedReader<R, ZERO, U8MAX>;

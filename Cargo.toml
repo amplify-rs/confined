@@ -1,3 +1,20 @@
+[workspace]
+members = [".", "confined_io"]
+
+[workspace.lints.rust]
+non_ascii_idents = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+mem_forget = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+
 [package]
 name = "confined"
 version = "0.5.0-beta.2"
@@ -23,7 +40,6 @@ required-features = ["heapless"]
 [dependencies]
 collections = { package = "collections-traits", version = "0.2.0", default-features = false }
 amplify_num = { version = "0.6.0-beta.1", default-features = false }
-amplify_io = { version = "0.1.0", optional = true, default-features = false }
 
 ascii = { version = "1.1.0", default-features = false, optional = true }
 indexmap = { version = "2.14.2", default-features = false, optional = true }
@@ -35,12 +51,11 @@ serde = { version = "1", default-features = false, features = ["derive"], option
 serde_json = "1.0"
 
 [features]
-default = ["std", "hex", "io"]
-all = ["std", "hex", "io", "rand", "ascii-serde", "indexmap", "hashbrown", "heapless", "serde"]
+default = ["std", "hex"]
+all = ["std", "hex", "rand", "ascii-serde", "indexmap", "hashbrown", "heapless", "serde"]
 
-alloc = ["collections/alloc", "amplify_num/alloc", "amplify_io?/alloc", "serde?/alloc"]
-std = ["alloc", "collections/std", "ascii?/std", "indexmap?/std", "amplify_num/std", "amplify_io?/std", "serde?/std"]
-io = ["dep:amplify_io"]
+alloc = ["collections/alloc", "amplify_num/alloc", "serde?/alloc"]
+std = ["alloc", "collections/std", "ascii?/std", "indexmap?/std", "amplify_num/std", "serde?/std"]
 hex = ["amplify_num/hex"]
 rand = ["dep:rand"]
 
@@ -58,16 +73,5 @@ features = ["all"]
 # These lints apply to the library, examples, and tests. The library
 # additionally forbids `unsafe` code in `src/lib.rs`; tests use documented
 # `unsafe` blocks for custom test allocators.
-[lints.rust]
-non_ascii_idents = "deny"
-unsafe_op_in_unsafe_fn = "deny"
-trivial_numeric_casts = "warn"
-unused_lifetimes = "warn"
-unused_qualifications = "warn"
-
-[lints.clippy]
-dbg_macro = "warn"
-mem_forget = "warn"
-todo = "warn"
-undocumented_unsafe_blocks = "warn"
-unimplemented = "warn"
+[lints]
+workspace = true

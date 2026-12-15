@@ -35,7 +35,7 @@
 //! Each module covers one method, and each test covers one case of it:
 //!
 //! - construction: `try_from_str`, `from_str`, `try_from_string`,
-//!   `try_from_iter`, `with`;
+//!   `try_from_iter`, `try_from_read`, `with`;
 //! - reading: `len`;
 //! - growth: `push`, `extend`;
 //! - removal: `pop`, `remove`, `clear`.
@@ -613,5 +613,48 @@ mod clear {
         assert_eq!(text.push('€'), Ok(()));
         assert_eq!(text.push('a'), Err(Error::Oversize { len: 3, max_len: 3 }));
         assert_eq!(text.as_str(), "€");
+    }
+}
+
+#[cfg(feature = "std")]
+mod try_from_read {
+    use std::io::{Cursor, ErrorKind};
+
+    use super::*;
+
+    #[test]
+    fn utf8_stream_is_confined_by_bytes() {
+        let text = Text::<1, 8>::try_from_read(Cursor::new("añ€")).unwrap();
+        assert_eq!(text.as_str(), "añ€");
+        assert_eq!(text.len(), 6);
+
+        let under = Text::<7, 8>::try_from_read(Cursor::new("añ€")).unwrap_err();
+        assert_eq!(under.kind(), ErrorKind::UnexpectedEof);
+        assert_eq!(
+            under
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<Error>())
+                .copied(),
+            Some(Error::Undersize { len: 6, min_len: 7 })
+        );
+
+        let over = Text::<1, 5>::try_from_read(Cursor::new("añ€")).unwrap_err();
+        assert_eq!(over.kind(), ErrorKind::UnexpectedEof);
+        assert_eq!(
+            over.get_ref()
+                .and_then(|e| e.downcast_ref::<Error>())
+                .copied(),
+            Some(Error::Oversize { len: 6, max_len: 5 })
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_is_rejected_with_invalid_data() {
+        assert_eq!(
+            Text::<1, 8>::try_from_read(Cursor::new([0xFF, 0xFE]))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 }

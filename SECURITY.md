@@ -150,6 +150,12 @@ which its own `retain` leaves behind: a second panic there aborts the process.
 
 ## Confined I/O and `amplify_io` boundaries
 
+`Confined::<Vec<u8, A>>::try_from_read_in` and
+`Confined::<String>::try_from_read` are provided by `confined` under `std`.
+Stateful stream adapters (`ConfinedReader`, `ConfinedWriter`, `ConfinedIo`,
+`ConfinedIoError`, `UnfinishedIoError`) and `amplify_io` integrations live in
+the companion `confined_io` workspace crate.
+
 - **Streaming byte bounds and inner I/O validation**: `ConfinedReader`,
   `ConfinedWriter`, `ConfinedIo`, and `Confined::<Vec<u8, A>>::try_from_read_in`
   reject inner `Read` or `Write` implementations that report more bytes than the
@@ -167,15 +173,16 @@ which its own `retain` leaves behind: a second panic there aborts the process.
   permit direct uncounted I/O (for example, `&File`, `&TcpStream`, and
   `&UnixStream` implement `Read` and `Write`). Do not expose underlying handles
   when enforcing strict byte quotas.
-- **`CursorDeque` and `AsDequeRef`**: `Confined<VecDeque<T>, MIN_LEN, MAX_LEN>`
-  implements `amplify_io::AsDequeRef<T>` only (never `AsDequeMut<T>`). Seeking
-  past EOF on an unconfined `CursorDeque` is allowed and the next non-empty
-  write zero-pads the gap; use `ConfinedWriter::cursor_deque()` or
-  `CursorDeque::with_write_limit(inner, limit)` for untrusted offsets so writes
-  ending past the limit fail before allocating or mutating. `AsDequeMut` on
-  shared `Rc`, `Arc`, or borrowed `Cow` deques clones the entire buffer via
-  infallible allocation before `try_reserve`; prefer owned `VecDeque<u8>`
-  buffers for fallible reservation.
+- **`CursorDeque` and confined deques**: `confined` does not depend on
+  `amplify_io` or expose `&mut VecDeque<T>` on `Confined<VecDeque<T>, MIN_LEN,
+  MAX_LEN>`; pass `CursorDeque::new(deque.as_unconfined())` for read/seek access
+  over a confined deque. Seeking past EOF on an unconfined `CursorDeque` is
+  allowed and the next non-empty write zero-pads the gap; use
+  `ConfinedWriter::cursor_deque()` or `CursorDeque::with_write_limit(inner,
+  limit)` for untrusted offsets so writes ending past the limit fail before
+  allocating or mutating. `AsDequeMut` on shared `Rc`, `Arc`, or borrowed `Cow`
+  deques clones the entire buffer via infallible allocation before
+  `try_reserve`; prefer owned `VecDeque<u8>` buffers for fallible reservation.
 - **Stream splitting (`SplitIo`, `StreamReader`, `StreamWriter`, `IoPair`)**:
   Splitting an owned `TcpStream` or `UnixStream` duplicates its OS descriptor
   via `try_clone()`, consuming two file descriptors until one half is dropped or
@@ -194,14 +201,12 @@ which its own `retain` leaves behind: a second panic there aborts the process.
 
 ## Feature and platform boundaries
 
-Default features are `std` + `hex` + `io`, and `std` implies `alloc`. With
-defaults disabled, the core wrapper and the `heapless`, `serde`, `hex` and `io`
+Default features of `confined` are `std` + `hex`, and `std` implies `alloc`.
+With defaults disabled, the core wrapper and the `heapless`, `serde` and `hex`
 features do not require allocation. `ascii`, `indexmap` and `hashbrown` imply
-`alloc`. Enabling `alloc` + `io` without `std` provides
-`amplify_io::AsDequeRef` on `Confined<VecDeque<T>, MIN_LEN, MAX_LEN>` (including
-on targets without pointer atomics such as `thumbv6m-none-eabi`, where
-`amplify_io` gates `Arc` accordingly), while `confined::io` requires `std` +
-`io`.
+`alloc`. Stateful streaming I/O lives in the separate `std`-only `confined_io`
+crate, whose default-enabled `confined` feature adds `Confined` collection
+finalization and `confined::Error` conversions.
 
 `ascii` + `serde` compiles without `std`, but does not enable ASCII
 serialization. The separate `ascii-serde` feature enables `ascii/serde` and

@@ -175,19 +175,3 @@ impl<T, const MIN_LEN: usize, const MAX_LEN: usize> Confined<VecDeque<T>, MIN_LE
         Ok(self.0.remove(index).expect("element within the length"))
     }
 }
-
-/// Provides shared access to the wrapped [`VecDeque`], allowing confined deques
-/// to be used as read/seek buffers (for example with
-/// `amplify_io::CursorDeque` when `std` is enabled).
-///
-/// `amplify_io::AsDequeMut` is intentionally not implemented so confinement
-/// bounds cannot be bypassed through `&mut VecDeque<T>`.
-#[cfg(feature = "io")]
-impl<T, const MIN_LEN: usize, const MAX_LEN: usize> amplify_io::AsDequeRef<T>
-    for Confined<VecDeque<T>, MIN_LEN, MAX_LEN>
-{
-    #[inline]
-    fn as_deque_ref(&self) -> &VecDeque<T> {
-        &self.0
-    }
-}

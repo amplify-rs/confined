@@ -25,6 +25,8 @@
 //! each test covers one case of it:
 //!
 //! - `write`: `std::io::Write`, with the `std` feature;
+//! - `try_from_read`: `try_from_read` and `try_from_read_in`, with the `std`
+//!   feature;
 //! - `hex_format`: `LowerHex` and `UpperHex`, with the `hex` feature;
 //! - `hex_parse`: `FromHex`, with the `hex` feature.
 //!
@@ -161,6 +163,124 @@ mod write {
         emit(&mut blob).unwrap();
         assert_eq!(emit(&mut blob).unwrap_err().kind(), ErrorKind::OutOfMemory);
         assert_eq!(blob.as_slice(), [0xCA, 0xFE]);
+    }
+}
+
+#[cfg(feature = "std")]
+mod try_from_read {
+    use std::alloc::System;
+    use std::collections::VecDeque;
+    use std::io::{self, Cursor, ErrorKind, Read};
+
+    use confined::Error;
+
+    use super::*;
+
+    struct ScriptedReader {
+        chunks: VecDeque<io::Result<Vec<u8>>>,
+        reads: usize,
+    }
+
+    impl Read for ScriptedReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads += 1;
+            match self.chunks.pop_front() {
+                Some(Ok(bytes)) => {
+                    let n = bytes.len().min(buf.len());
+                    buf[..n].copy_from_slice(&bytes[..n]);
+                    if n < bytes.len() {
+                        self.chunks.push_front(Ok(bytes[n..].to_vec()));
+                    }
+                    Ok(n)
+                }
+                Some(Err(err)) => Err(err),
+                None => Ok(0),
+            }
+        }
+    }
+
+    struct OverreportingReader;
+
+    impl Read for OverreportingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            Ok(buf.len() + 1)
+        }
+    }
+
+    #[test]
+    fn stream_within_bounds_is_read_to_eof() {
+        let blob = Blob::<1, 8>::try_from_read(Cursor::new(b"rgb")).unwrap();
+        assert_eq!(blob.as_slice(), b"rgb");
+    }
+
+    #[test]
+    fn stream_at_both_bounds_and_zero_maximum_is_accepted() {
+        assert_eq!(
+            Blob::<4, 4>::try_from_read(Cursor::new(b"abcd"))
+                .unwrap()
+                .as_slice(),
+            b"abcd"
+        );
+        assert!(
+            Blob::<0, 0>::try_from_read(Cursor::new(b""))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn stream_below_minimum_reports_undersize_payload() {
+        let err = Blob::<4, 8>::try_from_read(Cursor::new(b"ab")).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+        assert_eq!(
+            err.get_ref()
+                .and_then(|e| e.downcast_ref::<Error>())
+                .copied(),
+            Some(Error::Undersize { len: 2, min_len: 4 })
+        );
+    }
+
+    #[test]
+    fn stream_above_maximum_stops_at_one_extra_byte_and_reports_oversize() {
+        let err = Blob::<1, 2>::try_from_read(Cursor::new(b"abcdef")).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+        assert_eq!(
+            err.get_ref()
+                .and_then(|e| e.downcast_ref::<Error>())
+                .copied(),
+            Some(Error::Oversize { len: 3, max_len: 2 })
+        );
+    }
+
+    #[test]
+    fn interrupted_reads_are_retried_during_body_and_eof_probe() {
+        let reader = ScriptedReader {
+            chunks: VecDeque::from([
+                Err(io::Error::from(ErrorKind::Interrupted)),
+                Ok(b"ab".to_vec()),
+                Err(io::Error::from(ErrorKind::Interrupted)),
+            ]),
+            reads: 0,
+        };
+        let blob = Blob::<2, 2>::try_from_read(reader).unwrap();
+        assert_eq!(blob.as_slice(), b"ab");
+    }
+
+    #[test]
+    fn overreporting_reader_is_rejected_with_invalid_data() {
+        assert_eq!(
+            Blob::<0, 16>::try_from_read(OverreportingReader)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn custom_allocator_reads_into_supplied_allocator() {
+        let blob = Confined::<Vec<u8, System>, 1, 4>::try_from_read_in(Cursor::new(b"ok"), System)
+            .unwrap();
+        assert_eq!(blob.as_slice(), b"ok");
     }
 }
 

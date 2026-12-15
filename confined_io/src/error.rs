@@ -28,10 +28,10 @@ use amplify_io::IoError;
 /// Confinement bound violation encountered during confined stream I/O or
 /// finalization.
 ///
-/// Mirrors [`crate::Error::Undersize`] and [`crate::Error::Oversize`] for
-/// streaming byte transfers, and converts into [`crate::Error`], [`io::Error`]
-/// (with [`io::ErrorKind::UnexpectedEof`] and this error attached as the inner
-/// payload), and [`IoError`].
+/// Mirrors `confined::Error::Undersize` and `confined::Error::Oversize` for
+/// streaming byte transfers, and converts into [`io::Error`] (with
+/// [`io::ErrorKind::UnexpectedEof`] and this error attached as the inner
+/// payload), [`IoError`], and (with the `confined` feature) `confined::Error`.
 ///
 /// When converted into [`IoError`], the [`ConfinedIoError`] payload is shared
 /// behind an [`std::sync::Arc`] along with an immutable `(Display, Debug)`
@@ -97,7 +97,8 @@ impl fmt::Display for ConfinedIoError {
 
 impl StdError for ConfinedIoError {}
 
-impl From<ConfinedIoError> for crate::Error {
+#[cfg(feature = "confined")]
+impl From<ConfinedIoError> for confined::Error {
     #[inline]
     fn from(err: ConfinedIoError) -> Self {
         match err {
@@ -178,7 +179,8 @@ impl<S> From<UnfinishedIoError<S>> for ConfinedIoError {
     }
 }
 
-impl<S> From<UnfinishedIoError<S>> for crate::Error {
+#[cfg(feature = "confined")]
+impl<S> From<UnfinishedIoError<S>> for confined::Error {
     #[inline]
     fn from(err: UnfinishedIoError<S>) -> Self {
         err.error.into()

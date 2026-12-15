@@ -151,27 +151,26 @@ confined = { git = "https://github.com/rust-amplify/confined" }
 
 The minimum supported Rust version is 1.100.0; the crate uses edition 2024.
 No downstream `[patch]` is needed: `collections` imports `collections-traits`
-0.2.0, `amplify_num` is 0.6.0-beta.1, and `amplify_io` is 0.1.0 from crates.io.
+0.2.0 and `amplify_num` is 0.6.0-beta.1 from crates.io.
 
 ### Cargo features
 
-| Feature       |  Default  | What it adds                                                                                                                                                                     |
-|---------------|:---------:|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies                                         |
-| `alloc`       | via `std` | Allocating collections such as `Vec`, `String`, trees, lists and heaps, usable without `std`                                                                                     |
-| `io`          |    yes    | Re-exports `confined::amplify_io`; implements `amplify_io::AsDequeRef` for confined `VecDeque` under `alloc` and adds `confined::io` under `std`; does not imply `alloc` or `std` |
-| `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc`                                         |
-| `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                                                                 |
-| `ascii`       |    no     | Implies `alloc`; `AsciiString`, `AsciiError`, and the `confined::ascii` re-export                                                                                                |
-| `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                                                         |
-| `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                                                        |
-| `heapless`    |    no     | Fixed-capacity collections and the `confined::heapless` re-export; no allocator required                                                                                         |
-| `serde`       |    no     | `Serialize` / `Deserialize` when the inner collection supports them; does not itself enable `alloc` or ASCII serialization                                                       |
-| `ascii-serde` |    no     | Enables `ascii`, `serde`, `std` and `ascii/serde` for ASCII serialization                                                                                                        |
-| `all`         |    no     | Everything above, including the std-only `ascii-serde` integration                                                                                                               |
+| Feature       |  Default  | What it adds                                                                                                                                                              |
+|---------------|:---------:|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies                                  |
+| `alloc`       | via `std` | Allocating collections such as `Vec`, `String`, trees, lists and heaps, usable without `std`                                                                              |
+| `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc`                                  |
+| `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                                                          |
+| `ascii`       |    no     | Implies `alloc`; `AsciiString`, `AsciiError`, and the `confined::ascii` re-export                                                                                         |
+| `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                                                  |
+| `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                                                 |
+| `heapless`    |    no     | Fixed-capacity collections and the `confined::heapless` re-export; no allocator required                                                                                  |
+| `serde`       |    no     | `Serialize` / `Deserialize` when the inner collection supports them; does not itself enable `alloc` or ASCII serialization                                                |
+| `ascii-serde` |    no     | Enables `ascii`, `serde`, `std` and `ascii/serde` for ASCII serialization                                                                                                 |
+| `all`         |    no     | Everything above, including the std-only `ascii-serde` integration                                                                                                        |
 
-Default features are `std` + `hex` + `io`. With `default-features = false`, the core
-wrapper needs neither `std` nor `alloc`. `heapless`, `serde`, `hex` and `io`, alone
+Default features are `std` + `hex`. With `default-features = false`, the core
+wrapper needs neither `std` nor `alloc`. `heapless`, `serde` and `hex`, alone
 or together, do not opt into allocation. Use `alloc` explicitly for standard
 allocating collections, or enable `ascii`, `indexmap` or `hashbrown`, which
 imply it. For example:
@@ -647,55 +646,35 @@ intermediate allocation; an output consumer such as `format!` may allocate.
 
 With `std`, `Confined<Vec<u8, A>, MIN, MAX>` and `Confined<String, MIN, MAX>`
 can read a stream to EOF via `try_from_read` (and `try_from_read_in`) without
-allocating past `MAX`. With `io` + `std` (enabled by default), `confined::io`
-provides `ConfinedReader`, `ConfinedWriter` and `ConfinedIo`, integrated with
-`amplify_io` counters, `SplitIo`, `IoError` and `CursorDeque`:
+allocating past `MAX`:
 
 ```rust
-# #[cfg(all(feature = "io", feature = "std"))]
+# #[cfg(feature = "std")]
 # {
-use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::io::Cursor;
 
-use confined::amplify_io::{CursorDeque, IoCounter, IoPair, SplitIo};
-use confined::io::{ConfinedIo, ConfinedReader, ConfinedWriter};
-use confined::{Confined, tiny_deque};
+use confined::Confined;
 
-let payload = ConfinedReader::<_, 1, 8>::read_confined(Cursor::new(b"frame"))?;
+let payload = Confined::<Vec<u8>, 1, 8>::try_from_read(Cursor::new(b"frame"))?;
 assert_eq!(payload.as_slice(), b"frame");
 
-let mut writer = ConfinedWriter::<_, 2, 8>::cursor_deque();
-writer.write_all(b"abcd")?;
-let deque = writer.into_confined()?;
-assert_eq!(deque.len(), 4);
-
-let fixed = tiny_deque![b'a', b'b', b'c'];
-let mut cursor = CursorDeque::new(fixed);
-cursor.seek(SeekFrom::Start(1))?;
-let text = Confined::<String, 1, 4>::try_from_read(&mut cursor)?;
-assert_eq!(text.as_str(), "bc");
-
-let stream = ConfinedIo::<_, 2, 8, 2, 8>::new(IoCounter::from_pair(
-    Cursor::new(b"pong".as_slice()),
-    Vec::<u8>::new(),
-));
-let (mut r, mut w) = stream.split()?;
-let mut buf = [0u8; 4];
-r.read_exact(&mut buf)?;
-w.write_all(b"ok")?;
-let reunited = ConfinedIo::<IoCounter<IoPair<_, _>>, 2, 8, 2, 8>::join(r, w);
-assert_eq!(reunited.counts(), (4, 2));
+let text = Confined::<String, 1, 8>::try_from_read(Cursor::new("añ€"))?;
+assert_eq!(text.as_str(), "añ€");
 # }
 Ok::<(), std::io::Error>(())
 ```
 
-`Confined<VecDeque<T>, MIN, MAX>` implements `amplify_io::AsDequeRef<T>` (even
-in `no_std` + `alloc`), but never `AsDequeMut<T>`, preserving confinement
-bounds. To build a confined deque from seekable writes, use
-`ConfinedWriter::cursor_deque()` (which configures
-`CursorDeque::with_write_limit`) and finalize with `into_confined()`. Only
-transfers through the confined adapter are counted; shared handles, OS
-descriptors and split socket halves can perform uncounted I/O (see
-[SECURITY.md](./SECURITY.md)).
+Stateful byte-counting stream adapters (`ConfinedReader`, `ConfinedWriter` and
+`ConfinedIo`), integrated with `amplify_io` counters, `SplitIo`, `IoError` and
+`CursorDeque`, live in the companion [`confined_io`](./confined_io/README.md)
+workspace crate. To read or seek over an existing confined `VecDeque<T>` with
+`amplify_io::CursorDeque`, borrow the inner deque via
+`CursorDeque::new(deque.as_unconfined())` so confinement bounds remain
+protected; to build a confined deque from seekable writes, use
+`confined_io::ConfinedWriter::cursor_deque()` and finalize with
+`into_confined()`. Only transfers through a confined adapter are counted;
+shared handles, OS descriptors and split socket halves can perform uncounted
+I/O (see [SECURITY.md](./SECURITY.md)).
 
 ### ASCII strings
 
@@ -773,7 +752,7 @@ require entry support. Sets use `CollectionSet` where available.
 | `Vec<u8, A>`                                                    | `alloc`     | `std::io::Write`, `try_from_read_in`, `try_from_read` (`std`); `LowerHex`, `UpperHex` (`hex`); `FromHex` (`hex`, `A: Default`) |
 | `String`                                                        | `alloc`     | `TryFrom<&str>`, `FromStr`, `try_from_read` (`std`), `remove`, `pop`¹                                                           |
 | `AsciiString`                                                   | `ascii`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                                    |
-| `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹; `amplify_io::AsDequeRef` (`io`)          |
+| `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹                                                                   |
 | `LinkedList<T>`                                                 | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹                                                       |
 | `BinaryHeap<T>`                                                 | `alloc`     | `pop`¹; generic `push` / `extend` with `T: Ord`                                                                      |
 | `BTreeSet<T>`                                                   | `alloc`     | `remove`, `take`                                                                                                     |
@@ -946,6 +925,8 @@ src/                  wrapper, traits, aliases, macros and collection integratio
 tests/                one file per collection and per concern (shared API, traits,
                       aliases, macros, custom collections, panic safety, capacity,
                       out of memory), plus allocator and confinement regressions
+confined_io/          companion std streaming I/O crate (ConfinedReader,
+                      ConfinedWriter, ConfinedIo)
 examples/cortex_m.rs  allocator-free Cortex-M startup/link smoke example
 .github/workflows/    build and validation workflows
 ```
@@ -960,12 +941,12 @@ make a claim about unsafe code in dependencies.
 ```console
 cargo check --workspace --all-features
 cargo test --workspace --all-features
-cargo test --doc --all-features
-cargo test --doc --no-default-features
-cargo test --workspace --lib --tests --no-default-features --features heapless,serde,hex
+cargo test --workspace --doc --all-features
+cargo test --workspace --doc --no-default-features
+cargo test -p confined --lib --tests --no-default-features --features heapless,serde,hex
 cargo clippy --workspace --all-features --all-targets -- -D warnings
 cargo +nightly fmt --all
-cargo doc --all-features --open
+cargo doc --workspace --all-features --open
 ```
 
 Formatting needs a nightly toolchain because `.rustfmt.toml` uses unstable

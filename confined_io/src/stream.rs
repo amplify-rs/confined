@@ -63,8 +63,8 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// ```
 /// use std::io::{Read, Write};
 ///
-/// use confined::amplify_io::{IoPair, SplitIo};
-/// use confined::io::ConfinedIo;
+/// use confined_io::ConfinedIo;
+/// use confined_io::amplify_io::{IoPair, SplitIo};
 ///
 /// let (pipe_r, pipe_w) = std::io::pipe().unwrap();
 /// let stream = ConfinedIo::<_, 1, 8, 1, 8>::from_pair(pipe_r, pipe_w);
@@ -83,7 +83,7 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// Inverted read or write bounds are rejected at build time:
 ///
 /// ```compile_fail,E0080
-/// use confined::io::ConfinedIo;
+/// use confined_io::ConfinedIo;
 ///
 /// let _ = ConfinedIo::<_, 0, 8, 5, 4>::null();
 /// ```
@@ -479,7 +479,7 @@ impl<S, const READ_MAX: usize, const WRITE_MAX: usize>
     /// [`Self::into_unconfined`] instead:
     ///
     /// ```compile_fail,E0599
-    /// use confined::io::NonEmptyIo;
+    /// use confined_io::NonEmptyIo;
     ///
     /// let io = NonEmptyIo::<_, 8>::null();
     /// let _ = io.release();

@@ -28,7 +28,7 @@ use std::os::windows::io::{AsRawSocket, AsSocket, BorrowedSocket, RawSocket};
 use amplify_num::u24;
 
 use super::error::{ConfinedIoError, UnfinishedIoError};
-use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
+use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 
 /// Stream reader enforcing compile-time byte count confinement bounds
 /// `MIN..=MAX`.
@@ -52,10 +52,13 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// ```
 /// use std::io::{Cursor, Read};
 ///
-/// use confined::io::{ConfinedIoError, ConfinedReader, TinyReader};
+/// use confined_io::{ConfinedIoError, ConfinedReader, TinyReader};
 ///
+/// # #[cfg(feature = "confined")]
+/// # {
 /// let blob = ConfinedReader::<_, 2, 5>::read_confined(Cursor::new(b"abcd")).unwrap();
 /// assert_eq!(blob.as_slice(), b"abcd");
+/// # }
 ///
 /// let mut reader = TinyReader::new(Cursor::new(b"hello"));
 /// let mut buf = [0u8; 5];
@@ -63,7 +66,8 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// assert_eq!(reader.count_u8(), 5);
 /// let _cursor = reader.release();
 ///
-/// let err = ConfinedReader::<_, 4, 8>::read_confined(Cursor::new(b"ab")).unwrap_err();
+/// let mut short = ConfinedReader::<_, 4, 8>::new(Cursor::new(b"ab"));
+/// let err = short.read_to_end(&mut Vec::new()).unwrap_err();
 /// assert_eq!(
 ///     ConfinedIoError::from_io_error(&err),
 ///     Some(ConfinedIoError::Undersize { count: 2, min: 4 })
@@ -74,7 +78,7 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 ///
 /// ```compile_fail,E0080
 /// use std::io::Cursor;
-/// use confined::io::ConfinedReader;
+/// use confined_io::ConfinedReader;
 ///
 /// let _ = ConfinedReader::<_, 5, 4>::new(Cursor::new(b"abcd"));
 /// ```
@@ -123,7 +127,7 @@ impl<R, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     ///
     /// ```compile_fail,E0080
     /// use std::io::Cursor;
-    /// use confined::io::SmallReader;
+    /// use confined_io::SmallReader;
     ///
     /// let reader = SmallReader::new(Cursor::new(b"abc"));
     /// let _ = reader.count_u8();
@@ -238,7 +242,7 @@ impl<R, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     ///
     /// ```compile_fail,E0080
     /// use std::io::Cursor;
-    /// use confined::io::ConfinedReader;
+    /// use confined_io::ConfinedReader;
     ///
     /// let reader = ConfinedReader::<_, 1, 8>::new(Cursor::new(b"abcd"));
     /// let _: ConfinedReader<_, 2, 8> = reader.widen();
@@ -317,7 +321,7 @@ impl<R, const MAX: usize> ConfinedReader<R, ZERO, MAX> {
     ///
     /// ```compile_fail,E0599
     /// use std::io::Cursor;
-    /// use confined::io::NonEmptyReader;
+    /// use confined_io::NonEmptyReader;
     ///
     /// let reader = NonEmptyReader::<_, 8>::new(Cursor::new(b"abcd"));
     /// let _ = reader.release();
@@ -328,25 +332,27 @@ impl<R, const MAX: usize> ConfinedReader<R, ZERO, MAX> {
     }
 }
 
+#[cfg(feature = "confined")]
 impl<R: io::Read, const MIN: usize, const MAX: usize> ConfinedReader<R, MIN, MAX> {
     /// Reads `reader` to EOF while enforcing `MIN..=MAX` in streaming fashion,
-    /// returning a [`Confined`] byte vector without ever allocating beyond
-    /// `MAX`.
-    pub fn read_confined(reader: R) -> io::Result<Confined<Vec<u8>, MIN, MAX>> {
+    /// returning a [`confined::Confined`] byte vector without ever allocating
+    /// beyond `MAX`.
+    pub fn read_confined(reader: R) -> io::Result<confined::Confined<Vec<u8>, MIN, MAX>> {
         let mut confined_reader = Self::new(reader);
         let mut bytes = Vec::new();
         io::Read::read_to_end(&mut confined_reader, &mut bytes)?;
-        Ok(Confined::try_from(bytes)
+        Ok(confined::Confined::try_from(bytes)
             .expect("ConfinedReader::read_to_end verified MIN..=MAX bounds"))
     }
 
     /// Reads UTF-8 text from `reader` to EOF while enforcing `MIN..=MAX` byte
-    /// bounds in streaming fashion, returning a [`Confined`] [`String`].
-    pub fn read_confined_string(reader: R) -> io::Result<Confined<String, MIN, MAX>> {
+    /// bounds in streaming fashion, returning a [`confined::Confined`]
+    /// [`String`].
+    pub fn read_confined_string(reader: R) -> io::Result<confined::Confined<String, MIN, MAX>> {
         let mut confined_reader = Self::new(reader);
         let mut text = String::new();
         io::Read::read_to_string(&mut confined_reader, &mut text)?;
-        Ok(Confined::try_from(text)
+        Ok(confined::Confined::try_from(text)
             .expect("ConfinedReader::read_to_string verified MIN..=MAX byte bounds"))
     }
 }

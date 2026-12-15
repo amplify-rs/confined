@@ -30,7 +30,7 @@ use amplify_io::{CursorDeque, NullIo};
 use amplify_num::u24;
 
 use super::error::{ConfinedIoError, UnfinishedIoError};
-use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
+use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 
 /// Stream writer enforcing compile-time byte count confinement bounds
 /// `MIN..=MAX`.
@@ -40,7 +40,8 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// a single byte to the underlying writer, advances its counter only by the
 /// bytes actually accepted by the inner writer, and validates the lower `MIN`
 /// bound on finalization via [`Self::check`], [`Self::try_release`],
-/// [`Self::release_checked`], or [`Self::into_confined`].
+/// [`Self::release_checked`], or (with the `confined` feature)
+/// `into_confined`.
 ///
 /// Mutable access to the wrapped writer and [`io::Seek`] are intentionally
 /// omitted so safe code cannot bypass the byte-transfer confinement invariants
@@ -59,19 +60,23 @@ use crate::{Confined, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// ```
 /// use std::io::Write;
 ///
-/// use confined::io::{ConfinedWriter, NonEmptyWriter};
+/// use confined_io::{ConfinedWriter, NonEmptyWriter};
 ///
 /// let mut writer = NonEmptyWriter::<Vec<u8>, 4>::vec();
 /// writer.write_all(&[0xCA, 0xFE]).unwrap();
 /// assert_eq!(writer.count_u8(), 2);
-/// let blob = writer.into_confined().unwrap();
+/// # #[cfg(feature = "confined")]
+/// # {
+/// let blob = writer.clone().into_confined().unwrap();
 /// assert_eq!(blob.as_slice(), &[0xCA, 0xFE]);
+/// # }
+/// assert_eq!(writer.try_release().unwrap(), [0xCA, 0xFE]);
 /// ```
 ///
 /// Inverted bounds (`MIN > MAX`) are rejected at build time:
 ///
 /// ```compile_fail,E0080
-/// use confined::io::ConfinedWriter;
+/// use confined_io::ConfinedWriter;
 ///
 /// let _ = ConfinedWriter::<Vec<u8>, 4, 3>::vec();
 /// ```
@@ -298,7 +303,7 @@ impl<W, const MAX: usize> ConfinedWriter<W, ZERO, MAX> {
     /// [`Self::into_unconfined`] instead:
     ///
     /// ```compile_fail,E0599
-    /// use confined::io::NonEmptyWriter;
+    /// use confined_io::NonEmptyWriter;
     ///
     /// let writer = NonEmptyWriter::<Vec<u8>, 8>::vec();
     /// let _ = writer.release();
@@ -321,9 +326,11 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<Vec<u8>, MIN, MAX> {
     /// Creates a confined in-memory byte buffer writer starting from an empty
     /// [`Vec<u8>`], even when `MIN > 0`.
     ///
-    /// Unlike `Confined<Vec<u8>, MIN, MAX>::new`, which is only available when
-    /// `MIN == 0`, `ConfinedWriter::vec` allows streaming into a buffer and
-    /// validating `MIN..=MAX` at completion via [`Self::into_confined`].
+    /// Unlike `confined::Confined<Vec<u8>, MIN, MAX>::new`, which is only
+    /// available when `MIN == 0`, `ConfinedWriter::vec` allows streaming into a
+    /// buffer and validating `MIN..=MAX` at completion via
+    /// [`Self::try_release`] or (with the `confined` feature)
+    /// `into_confined`.
     #[inline]
     pub const fn vec() -> Self {
         Self::new(Vec::new())
@@ -338,25 +345,29 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<Vec<u8>, MIN, MAX> {
 
     /// Fallibly creates a confined in-memory byte buffer writer with initial
     /// capacity capped at `MAX`.
-    pub fn try_with_capacity(capacity: usize) -> Result<Self, crate::Error> {
+    #[cfg(feature = "confined")]
+    pub fn try_with_capacity(capacity: usize) -> Result<Self, confined::Error> {
         let () = Self::ASSERT_BOUNDS;
         let mut buf = Vec::new();
         buf.try_reserve(capacity.min(MAX))
-            .map_err(|_| crate::Error::CapacityExceeded { len: 0 })?;
+            .map_err(|_| confined::Error::CapacityExceeded { len: 0 })?;
         Ok(Self {
             count: 0,
             writer: buf,
         })
     }
 
-    /// Finalizes the confined buffer writer into a [`Confined<Vec<u8>, MIN,
-    /// MAX>`].
+    /// Finalizes the confined buffer writer into a
+    /// [`confined::Confined<Vec<u8>, MIN, MAX>`].
     ///
     /// Verifies both that this writer transferred at least `MIN` bytes and that
     /// the resulting vector's total length lies within `MIN..=MAX` (protecting
     /// against pre-populated vectors passed to [`ConfinedWriter::new`]). On
     /// failure, returns [`UnfinishedIoError`] preserving `self`.
-    pub fn into_confined(self) -> Result<Confined<Vec<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
+    #[cfg(feature = "confined")]
+    pub fn into_confined(
+        self,
+    ) -> Result<confined::Confined<Vec<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
         if let Err(error) = self.check() {
             return Err(UnfinishedIoError {
                 stream: self,
@@ -373,7 +384,8 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<Vec<u8>, MIN, MAX> {
                 },
             });
         }
-        Ok(Confined::try_from(self.writer).expect("verified Vec<u8> length fits MIN..=MAX"))
+        Ok(confined::Confined::try_from(self.writer)
+            .expect("verified Vec<u8> length fits MIN..=MAX"))
     }
 }
 
@@ -386,15 +398,16 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<VecDeque<u8>, MIN, MAX> 
     }
 
     /// Finalizes the confined deque writer into a
-    /// [`Confined<VecDeque<u8>, MIN, MAX>`].
+    /// [`confined::Confined<VecDeque<u8>, MIN, MAX>`].
     ///
     /// Verifies both that this writer transferred at least `MIN` bytes and that
     /// the resulting deque's total length lies within `MIN..=MAX` (protecting
     /// against pre-populated deques passed to [`ConfinedWriter::new`]). On
     /// failure, returns [`UnfinishedIoError`] preserving `self`.
+    #[cfg(feature = "confined")]
     pub fn into_confined(
         self,
-    ) -> Result<Confined<VecDeque<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
+    ) -> Result<confined::Confined<VecDeque<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
         if let Err(error) = self.check() {
             return Err(UnfinishedIoError {
                 stream: self,
@@ -411,7 +424,8 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<VecDeque<u8>, MIN, MAX> 
                 },
             });
         }
-        Ok(Confined::try_from(self.writer).expect("verified VecDeque<u8> length fits MIN..=MAX"))
+        Ok(confined::Confined::try_from(self.writer)
+            .expect("verified VecDeque<u8> length fits MIN..=MAX"))
     }
 }
 
@@ -426,16 +440,17 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<CursorDeque<VecDeque<u8>
     }
 
     /// Finalizes the confined [`CursorDeque`] writer into a
-    /// [`Confined<VecDeque<u8>, MIN, MAX>`].
+    /// [`confined::Confined<VecDeque<u8>, MIN, MAX>`].
     ///
     /// Verifies both that this writer transferred at least `MIN` bytes and that
     /// the underlying deque's final length lies within `MIN..=MAX` (protecting
     /// against pre-populated or seeked cursors passed to
     /// [`ConfinedWriter::new`]). On failure, returns [`UnfinishedIoError`]
     /// preserving `self`.
+    #[cfg(feature = "confined")]
     pub fn into_confined(
         self,
-    ) -> Result<Confined<VecDeque<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
+    ) -> Result<confined::Confined<VecDeque<u8>, MIN, MAX>, UnfinishedIoError<Self>> {
         if let Err(error) = self.check() {
             return Err(UnfinishedIoError {
                 stream: self,
@@ -452,7 +467,7 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<CursorDeque<VecDeque<u8>
                 },
             });
         }
-        Ok(Confined::try_from(self.writer.into_inner())
+        Ok(confined::Confined::try_from(self.writer.into_inner())
             .expect("verified CursorDeque VecDeque<u8> length fits MIN..=MAX"))
     }
 }

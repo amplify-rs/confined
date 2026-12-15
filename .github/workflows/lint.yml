@@ -45,15 +45,15 @@ jobs:
       - name: Clippy without default features
         run: cargo +stable clippy --workspace --locked --no-default-features --all-targets -- -D warnings
       - name: Clippy with `alloc` only
-        run: cargo +stable clippy --workspace --locked --no-default-features --features alloc --all-targets -- -D warnings
+        run: cargo +stable clippy -p confined --locked --no-default-features --features alloc --all-targets -- -D warnings
       - name: Clippy with `heapless` only
-        run: cargo +stable clippy --workspace --locked --no-default-features --features heapless --all-targets -- -D warnings
+        run: cargo +stable clippy -p confined --locked --no-default-features --features heapless --all-targets -- -D warnings
       - name: Clippy without allocation (`heapless,serde,hex`)
-        run: cargo +stable clippy --workspace --locked --no-default-features --features heapless,serde,hex --all-targets -- -D warnings
+        run: cargo +stable clippy -p confined --locked --no-default-features --features heapless,serde,hex --all-targets -- -D warnings
       - name: Clippy on Cortex-M0 bare-metal example
-        run: cargo +stable clippy --locked --example cortex_m --target thumbv6m-none-eabi --no-default-features --features heapless -- -D warnings
+        run: cargo +stable clippy -p confined --locked --example cortex_m --target thumbv6m-none-eabi --no-default-features --features heapless -- -D warnings
       - name: Clippy on Cortex-M4 bare-metal example
-        run: cargo +stable clippy --locked --example cortex_m --target thumbv7em-none-eabi --no-default-features --features heapless -- -D warnings
+        run: cargo +stable clippy -p confined --locked --example cortex_m --target thumbv7em-none-eabi --no-default-features --features heapless -- -D warnings
   doc:
     runs-on: ubuntu-latest
     timeout-minutes: 15
