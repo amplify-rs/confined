@@ -19,25 +19,29 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
+use core::error::Error as CoreError;
 use core::fmt;
-use std::error::Error as StdError;
+#[cfg(feature = "std")]
 use std::io;
 
-use amplify_io::IoError;
+#[cfg(not(feature = "alloc"))]
+use amplify_io::StaticIoError;
+use amplify_io::{ErrorKind, IoError};
 
 /// Confinement bound violation encountered during confined stream I/O or
 /// finalization.
 ///
 /// Mirrors `confined::Error::Undersize` and `confined::Error::Oversize` for
-/// streaming byte transfers, and converts into [`io::Error`] (with
-/// [`io::ErrorKind::UnexpectedEof`] and this error attached as the inner
-/// payload), [`IoError`], and (with the `confined` feature) `confined::Error`.
+/// streaming byte transfers, and converts into [`IoError`], `std::io::Error`
+/// (with `ErrorKind::UnexpectedEof` and this error attached as the inner
+/// payload under `std`), and (with the `confined` feature) `confined::Error`.
 ///
-/// When converted into [`IoError`], the [`ConfinedIoError`] payload is shared
-/// behind an [`std::sync::Arc`] along with an immutable `(Display, Debug)`
-/// comparison key captured at conversion time. [`Self::from_amplify_error`]
-/// recovers the payload across [`IoError`] clones; [`Self::from_io_error`]
-/// recovers it from a direct or uniquely-unwrapped [`io::Error`].
+/// When converted into [`IoError`] with `alloc` enabled, the
+/// [`ConfinedIoError`] payload is shared behind `Arc` along with an immutable
+/// `(Display, Debug)` comparison key captured at conversion time.
+/// [`Self::from_amplify_error`] recovers the payload across [`IoError`] clones;
+/// under `std`, `from_io_error` recovers it from a direct or uniquely-unwrapped
+/// `std::io::Error`.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ConfinedIoError {
     /// Stream reached EOF or was finalized before transferring the required
@@ -60,20 +64,22 @@ pub enum ConfinedIoError {
 }
 
 impl ConfinedIoError {
-    /// Extracts a [`ConfinedIoError`] payload from an [`io::Error`] if the I/O
-    /// error directly carries a confined stream bound violation.
+    /// Extracts a [`ConfinedIoError`] payload from a `std::io::Error` if the
+    /// I/O error directly carries a confined stream bound violation.
     ///
     /// Note that converting a cloned [`IoError`] with other live clones into
-    /// [`io::Error`] wraps the shared payload; convert back via
-    /// [`IoError::from`] and use [`Self::from_amplify_error`] to inspect
-    /// shared [`IoError`] clones.
+    /// `std::io::Error` wraps the shared payload; convert back via
+    /// [`IoError::from`] and use [`Self::from_amplify_error`] to inspect shared
+    /// [`IoError`] clones.
+    #[cfg(feature = "std")]
     #[inline]
     pub fn from_io_error(err: &io::Error) -> Option<Self> {
         err.get_ref()?.downcast_ref::<Self>().copied()
     }
 
     /// Extracts a [`ConfinedIoError`] payload from an [`IoError`], including
-    /// cloned instances and round-tripped shared errors.
+    /// cloned instances and round-tripped shared errors when `alloc` is
+    /// enabled.
     #[inline]
     pub fn from_amplify_error(err: &IoError) -> Option<Self> {
         err.get_ref()?.downcast_ref::<Self>().copied()
@@ -95,7 +101,7 @@ impl fmt::Display for ConfinedIoError {
     }
 }
 
-impl StdError for ConfinedIoError {}
+impl CoreError for ConfinedIoError {}
 
 #[cfg(feature = "confined")]
 impl From<ConfinedIoError> for confined::Error {
@@ -114,6 +120,7 @@ impl From<ConfinedIoError> for confined::Error {
     }
 }
 
+#[cfg(feature = "std")]
 impl From<ConfinedIoError> for io::Error {
     #[inline]
     fn from(err: ConfinedIoError) -> Self {
@@ -124,7 +131,25 @@ impl From<ConfinedIoError> for io::Error {
 impl From<ConfinedIoError> for IoError {
     #[inline]
     fn from(err: ConfinedIoError) -> Self {
-        IoError::from(io::Error::from(err))
+        #[cfg(feature = "alloc")]
+        {
+            IoError::new(ErrorKind::UnexpectedEof, err)
+        }
+        #[cfg(not(feature = "alloc"))]
+        {
+            static UNDERSIZE: StaticIoError = StaticIoError::new(
+                ErrorKind::UnexpectedEof,
+                "stream transfer is less than lower confinement boundary",
+            );
+            static OVERSIZE: StaticIoError = StaticIoError::new(
+                ErrorKind::UnexpectedEof,
+                "stream transfer exceeds upper confinement boundary",
+            );
+            match err {
+                ConfinedIoError::Undersize { .. } => IoError::from_static(&UNDERSIZE),
+                ConfinedIoError::Oversize { .. } => IoError::from_static(&OVERSIZE),
+            }
+        }
     }
 }
 
@@ -166,8 +191,8 @@ impl<S> fmt::Display for UnfinishedIoError<S> {
     }
 }
 
-impl<S> StdError for UnfinishedIoError<S> {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+impl<S> CoreError for UnfinishedIoError<S> {
+    fn source(&self) -> Option<&(dyn CoreError + 'static)> {
         Some(&self.error)
     }
 }
@@ -187,6 +212,7 @@ impl<S> From<UnfinishedIoError<S>> for confined::Error {
     }
 }
 
+#[cfg(feature = "std")]
 impl<S> From<UnfinishedIoError<S>> for io::Error {
     #[inline]
     fn from(err: UnfinishedIoError<S>) -> Self {

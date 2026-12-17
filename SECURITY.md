@@ -204,9 +204,9 @@ the companion `confined_io` workspace crate.
 Default features of `confined` are `std` + `hex`, and `std` implies `alloc`.
 With defaults disabled, the core wrapper and the `heapless`, `serde` and `hex`
 features do not require allocation. `ascii`, `indexmap` and `hashbrown` imply
-`alloc`. Stateful streaming I/O lives in the separate `std`-only `confined_io`
-crate, whose default-enabled `confined` feature adds `Confined` collection
-finalization and `confined::Error` conversions.
+`alloc`. Stateful streaming I/O lives in the separate `confined_io` crate,
+which supports `core` (`--no-default-features`), `alloc`, `confined`, and `std`
+(default: `std` + `confined`).
 
 `ascii` + `serde` compiles without `std`, but does not enable ASCII
 serialization. The separate `ascii-serde` feature enables `ascii/serde` and

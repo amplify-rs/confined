@@ -19,17 +19,26 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
+#[cfg(feature = "alloc")]
+use alloc::string::String;
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
+#[cfg(feature = "std")]
 use std::io;
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(all(feature = "std", any(unix, target_os = "wasi")))]
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
-#[cfg(windows)]
+#[cfg(all(feature = "std", windows))]
 use std::os::windows::io::{AsRawSocket, AsSocket, BorrowedSocket, RawSocket};
 
-use amplify_io::{IoPair, JoinIoError, NullIo, SplitIo, SplitIoError};
+use amplify_io::{IoPair, IoResult, NullIo, traits};
+#[cfg(feature = "std")]
+use amplify_io::{JoinIoError, SplitIo, SplitIoError};
 use amplify_num::u24;
 
 use super::error::{ConfinedIoError, UnfinishedIoError};
-use super::reader::{ConfinedReader, fill_buf_confined};
+#[cfg(feature = "std")]
+use super::reader::fill_buf_confined;
+use super::reader::{ConfinedReader, fill_buf_confined_io};
 use super::writer::ConfinedWriter;
 use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 
@@ -42,25 +51,27 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// `ConfinedIo<S, RMIN, RMAX, WMIN, WMAX>` expresses asymmetric read/write
 /// bounds.
 ///
-/// When `S` implements [`SplitIo`] (such as [`std::net::TcpStream`],
-/// `UnixStream`, [`IoPair`], or `(R, W)`), `ConfinedIo` also implements
-/// [`SplitIo`], splitting into
+/// Under `std`, when `S` implements `amplify_io::SplitIo` (such as
+/// `std::net::TcpStream`, `UnixStream`, [`IoPair`], or `(R, W)`), `ConfinedIo`
+/// also implements `SplitIo`, splitting into
 /// [`ConfinedReader<S::Reader, READ_MIN, READ_MAX>`] and
 /// [`ConfinedWriter<S::Writer, WRITE_MIN, WRITE_MAX>`] while preserving exact
 /// transferred byte counts and bounds across splits and rejoins.
 ///
 /// Only transfers through this adapter (or its split halves) are counted and
 /// bounded. Shared references returned by [`Self::as_unconfined`] or [`AsRef`],
-/// OS descriptor/socket accessors, and [`amplify_io::StreamReader::as_stream`]
-/// / [`amplify_io::StreamWriter::as_stream`] on split sockets can perform
-/// uncounted I/O outside confinement. Splitting an owned OS stream duplicates
-/// its descriptor via `try_clone()`, and dropping the writer half while the
-/// reader half remains alive does not send TCP FIN without an explicit
+/// OS descriptor/socket accessors, and `amplify_io::StreamReader::as_stream` /
+/// `amplify_io::StreamWriter::as_stream` on split sockets can perform uncounted
+/// I/O outside confinement. Splitting an owned OS stream duplicates its
+/// descriptor via `try_clone()`, and dropping the writer half while the reader
+/// half remains alive does not send TCP FIN without an explicit
 /// `shutdown(Shutdown::Write)`.
 ///
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "std")]
+/// # {
 /// use std::io::{Read, Write};
 ///
 /// use confined_io::ConfinedIo;
@@ -78,6 +89,7 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// let reunited: ConfinedIo<IoPair<_, _>, 1, 8, 1, 8> = SplitIo::join(r, w);
 /// assert_eq!(reunited.counts(), (4, 4));
 /// let _pair = reunited.try_release().unwrap();
+/// # }
 /// ```
 ///
 /// Inverted read or write bounds are rejected at build time:
@@ -613,6 +625,101 @@ impl<
 }
 
 impl<
+    S: traits::Read,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> traits::Read for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+{
+    fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
+        let mut reader = ConfinedReader::<&mut S, READ_MIN, READ_MAX> {
+            count: self.read_count,
+            reader: &mut self.stream,
+        };
+        let res = traits::Read::read(&mut reader, buf);
+        self.read_count = reader.count;
+        res
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> IoResult<()> {
+        let mut reader = ConfinedReader::<&mut S, READ_MIN, READ_MAX> {
+            count: self.read_count,
+            reader: &mut self.stream,
+        };
+        let res = traits::Read::read_exact(&mut reader, buf);
+        self.read_count = reader.count;
+        res
+    }
+
+    #[cfg(feature = "alloc")]
+    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> IoResult<usize> {
+        let mut reader = ConfinedReader::<&mut S, READ_MIN, READ_MAX> {
+            count: self.read_count,
+            reader: &mut self.stream,
+        };
+        let res = traits::Read::read_to_end(&mut reader, buf);
+        self.read_count = reader.count;
+        res
+    }
+
+    #[cfg(feature = "alloc")]
+    fn read_to_string(&mut self, buf: &mut String) -> IoResult<usize> {
+        let mut reader = ConfinedReader::<&mut S, READ_MIN, READ_MAX> {
+            count: self.read_count,
+            reader: &mut self.stream,
+        };
+        let res = traits::Read::read_to_string(&mut reader, buf);
+        self.read_count = reader.count;
+        res
+    }
+}
+
+impl<
+    S: traits::BufRead,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> traits::BufRead for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+{
+    fn fill_buf(&mut self) -> IoResult<&[u8]> {
+        fill_buf_confined_io::<S, READ_MIN, READ_MAX>(&mut self.stream, self.read_count)
+    }
+
+    fn consume(&mut self, amt: usize) {
+        let amt = amt.min(READ_MAX - self.read_count);
+        self.read_count += amt;
+        self.stream.consume(amt);
+    }
+}
+
+impl<
+    S: traits::Write,
+    const READ_MIN: usize,
+    const READ_MAX: usize,
+    const WRITE_MIN: usize,
+    const WRITE_MAX: usize,
+> traits::Write for ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>
+{
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+        let mut writer = ConfinedWriter::<&mut S, WRITE_MIN, WRITE_MAX> {
+            count: self.write_count,
+            writer: &mut self.stream,
+        };
+        let res = traits::Write::write(&mut writer, buf);
+        self.write_count = writer.count;
+        res
+    }
+
+    #[inline]
+    fn flush(&mut self) -> IoResult<()> {
+        self.stream.flush()
+    }
+}
+
+#[cfg(feature = "std")]
+impl<
     S: io::Read,
     const READ_MIN: usize,
     const READ_MAX: usize,
@@ -625,7 +732,7 @@ impl<
             count: self.read_count,
             reader: &mut self.stream,
         };
-        let res = reader.read(buf);
+        let res = io::Read::read(&mut reader, buf);
         self.read_count = reader.count;
         res
     }
@@ -635,7 +742,7 @@ impl<
             count: self.read_count,
             reader: &mut self.stream,
         };
-        let res = reader.read_vectored(bufs);
+        let res = io::Read::read_vectored(&mut reader, bufs);
         self.read_count = reader.count;
         res
     }
@@ -645,7 +752,7 @@ impl<
             count: self.read_count,
             reader: &mut self.stream,
         };
-        let res = reader.read_exact(buf);
+        let res = io::Read::read_exact(&mut reader, buf);
         self.read_count = reader.count;
         res
     }
@@ -655,7 +762,7 @@ impl<
             count: self.read_count,
             reader: &mut self.stream,
         };
-        let res = reader.read_to_end(buf);
+        let res = io::Read::read_to_end(&mut reader, buf);
         self.read_count = reader.count;
         res
     }
@@ -665,12 +772,13 @@ impl<
             count: self.read_count,
             reader: &mut self.stream,
         };
-        let res = reader.read_to_string(buf);
+        let res = io::Read::read_to_string(&mut reader, buf);
         self.read_count = reader.count;
         res
     }
 }
 
+#[cfg(feature = "std")]
 impl<
     S: io::BufRead,
     const READ_MIN: usize,
@@ -690,6 +798,7 @@ impl<
     }
 }
 
+#[cfg(feature = "std")]
 impl<
     S: io::Write,
     const READ_MIN: usize,
@@ -703,7 +812,7 @@ impl<
             count: self.write_count,
             writer: &mut self.stream,
         };
-        let res = writer.write(buf);
+        let res = io::Write::write(&mut writer, buf);
         self.write_count = writer.count;
         res
     }
@@ -713,7 +822,7 @@ impl<
             count: self.write_count,
             writer: &mut self.stream,
         };
-        let res = writer.write_vectored(bufs);
+        let res = io::Write::write_vectored(&mut writer, bufs);
         self.write_count = writer.count;
         res
     }
@@ -724,6 +833,7 @@ impl<
     }
 }
 
+#[cfg(feature = "std")]
 impl<
     S: SplitIo,
     const READ_MIN: usize,
@@ -769,7 +879,7 @@ impl<
     }
 }
 
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(all(feature = "std", any(unix, target_os = "wasi")))]
 impl<
     S: AsFd,
     const READ_MIN: usize,
@@ -783,7 +893,7 @@ impl<
     }
 }
 
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(all(feature = "std", any(unix, target_os = "wasi")))]
 impl<
     S: AsRawFd,
     const READ_MIN: usize,
@@ -797,7 +907,7 @@ impl<
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "std", windows))]
 impl<
     S: AsSocket,
     const READ_MIN: usize,
@@ -811,7 +921,7 @@ impl<
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "std", windows))]
 impl<
     S: AsRawSocket,
     const READ_MIN: usize,

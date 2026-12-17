@@ -1,12 +1,12 @@
 [package]
 name = "confined_io"
-version = "0.5.0-beta.2"
+version = "0.5.0-beta.3"
 authors = ["Dr Maxim Orlovsky <orlovsky@ubideco.org>"]
 description = "Byte-confined streaming I/O readers, writers, and bidirectional streams"
 repository = "https://github.com/rust-amplify/confined"
 documentation = "https://docs.rs/confined_io"
 keywords = ["io", "stream", "collections", "patterns"]
-categories = ["network-programming", "rust-patterns", "data-structures"]
+categories = ["network-programming", "rust-patterns", "data-structures", "no-std"]
 readme = "README.md"
 license = "Apache-2.0"
 edition = "2024"
@@ -17,14 +17,16 @@ include = ["Cargo.toml", "README.md", "src/**"]
 name = "confined_io"
 
 [dependencies]
-amplify_io = { version = "0.1.0", default-features = false, features = ["std"] }
-amplify_num = { version = "0.6.0-beta.1", default-features = false, features = ["std"] }
-confined = { version = "0.5.0-beta.2", path = "..", default-features = false, features = ["std"], optional = true }
+amplify_io = { version = "0.2.0", default-features = false }
+amplify_num = { version = "0.6.0-beta.1", default-features = false }
+confined = { version = "0.5.0-beta.2", path = "..", default-features = false, optional = true }
 
 [features]
-default = ["confined"]
-all = ["confined"]
+default = ["std", "confined"]
+all = ["std", "alloc", "confined"]
 
+alloc = ["amplify_io/alloc", "amplify_num/alloc", "confined?/alloc"]
+std = ["alloc", "amplify_io/std", "amplify_num/std", "confined?/std"]
 confined = ["dep:confined"]
 
 [package.metadata.docs.rs]

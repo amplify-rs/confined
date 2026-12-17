@@ -1,7 +1,7 @@
 # Byte-confined streaming I/O
 
-`confined_io` provides stateful, byte-counting `std::io` adapters with
-compile-time `MIN..=MAX` byte transfer bounds matching the conventions of
+`confined_io` provides stateful, byte-counting `no_std` and `std::io` adapters
+with compile-time `MIN..=MAX` byte transfer bounds matching the conventions of
 [`confined`](../README.md):
 
 - `ConfinedReader<R, MIN, MAX>` — enforces `MIN..=MAX` bytes read without
@@ -27,15 +27,40 @@ confined_io = { git = "https://github.com/rust-amplify/confined" }
 
 | Feature    | Default | What it adds                                                                                                                                              |
 |------------|:-------:|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `confined` |   yes   | Re-exports `confined_io::confined`; adds `read_confined`, `read_confined_string`, `into_confined`, `try_with_capacity`, and `From<...> for confined::Error` |
-| `all`      |   no    | Enables all optional features (`confined`)                                                                                                                |
+| *(none)*   |    —    | `core`-only `no_std` adapters (`ConfinedReader`, `ConfinedWriter`, `ConfinedIo`, `ConfinedIoError`, `UnfinishedIoError`, and size aliases)                |
+| `alloc`    |   no    | Heap-backed `Vec<u8>`, `VecDeque<u8>`, and `CursorDeque` constructors, `read_to_eof_io`, and `Arc`-shared `ConfinedIoError` payloads in `IoError`         |
+| `std`      |   yes   | Enables `alloc` plus `std::io::{Read, BufRead, Write}`, `SplitIo`, and OS descriptor/socket trait integrations                                            |
+| `confined` |   yes   | Re-exports `confined_io::confined`; adds `read_confined*`, `into_confined`, `try_with_capacity`, and `From<...> for confined::Error`                      |
+| `all`      |   no    | Enables all optional features (`std`, `alloc`, `confined`)                                                                                                |
 
-Disable default features (`default-features = false`) when you only need
-bounded `std::io` streams without `confined` collections.
+Disable default features (`default-features = false`) for bare-metal `core`
+`no_std` builds, or select `features = ["alloc", "confined"]` for heap-backed
+`no_std` builds without `std`.
 
 ## Usage
 
+### `no_std` (`core` / `alloc`)
+
 ```rust
+use confined_io::amplify_io::traits::{Read, Write};
+use confined_io::{ConfinedReader, TinyWriter};
+
+let mut sink = TinyWriter::sink();
+sink.write_all(b"no_std")?;
+assert_eq!(sink.count_u8(), 6);
+
+let mut core_reader = ConfinedReader::<_, 1, 8>::cursor(b"frame");
+let mut five = [0u8; 5];
+core_reader.read_exact(&mut five)?;
+assert_eq!(&five, b"frame");
+# Ok::<(), confined_io::amplify_io::IoError>(())
+```
+
+### `std`
+
+```rust
+# #[cfg(feature = "std")]
+# fn main() -> std::io::Result<()> {
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
 use confined_io::amplify_io::{CursorDeque, IoCounter, IoPair, SplitIo};
@@ -75,7 +100,10 @@ r.read_exact(&mut buf)?;
 w.write_all(b"ok")?;
 let reunited = ConfinedIo::<IoCounter<IoPair<_, _>>, 2, 8, 2, 8>::join(r, w);
 assert_eq!(reunited.counts(), (4, 2));
-# Ok::<(), std::io::Error>(())
+# Ok(())
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 ## Accounting & Security Notes

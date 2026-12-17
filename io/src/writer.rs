@@ -19,14 +19,20 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
-use std::collections::VecDeque;
+#[cfg(feature = "alloc")]
+use alloc::collections::VecDeque;
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
+#[cfg(feature = "std")]
 use std::io;
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(all(feature = "std", any(unix, target_os = "wasi")))]
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
-#[cfg(windows)]
+#[cfg(all(feature = "std", windows))]
 use std::os::windows::io::{AsRawSocket, AsSocket, BorrowedSocket, RawSocket};
 
-use amplify_io::{CursorDeque, NullIo};
+#[cfg(feature = "alloc")]
+use amplify_io::CursorDeque;
+use amplify_io::{ErrorKind, IoError, IoResult, NullIo, StaticIoError, traits};
 use amplify_num::u24;
 
 use super::error::{ConfinedIoError, UnfinishedIoError};
@@ -40,37 +46,45 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// a single byte to the underlying writer, advances its counter only by the
 /// bytes actually accepted by the inner writer, and validates the lower `MIN`
 /// bound on finalization via [`Self::check`], [`Self::try_release`],
-/// [`Self::release_checked`], or (with the `confined` feature)
+/// [`Self::release_checked`], or (with the `alloc` and `confined` features)
 /// `into_confined`.
 ///
-/// Mutable access to the wrapped writer and [`io::Seek`] are intentionally
-/// omitted so safe code cannot bypass the byte-transfer confinement invariants
-/// through `&mut W`. Only bytes transferred through this adapter are counted
-/// and bounded; writing directly via shared handles (such as `&File` or
+/// Mutable access to the wrapped writer and `Seek` are intentionally omitted so
+/// safe code cannot bypass the byte-transfer confinement invariants through
+/// `&mut W`. Only bytes transferred through this adapter are counted and
+/// bounded; writing directly via shared handles (such as `&File` or
 /// `&TcpStream` obtained from [`Self::as_unconfined`], [`AsRef`], or OS
 /// descriptor/socket traits) bypasses confinement accounting.
 ///
-/// When wrapping [`amplify_io::StreamWriter`] from a split OS socket, dropping
-/// this writer while its paired [`amplify_io::StreamReader`] remains alive only
+/// When wrapping `amplify_io::StreamWriter` from a split OS socket, dropping
+/// this writer while its paired `amplify_io::StreamReader` remains alive only
 /// closes the writer's duplicated descriptor and does not send TCP FIN; call
 /// `shutdown(Shutdown::Write)` explicitly when half-closing.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::io::Write;
+/// use confined_io::NonEmptyWriter;
+/// use confined_io::amplify_io::traits::Write;
 ///
-/// use confined_io::{ConfinedWriter, NonEmptyWriter};
+/// let mut sink = NonEmptyWriter::<_, 4>::sink();
+/// sink.write_all(&[0xCA, 0xFE]).unwrap();
+/// assert_eq!(sink.count_u8(), 2);
+/// assert!(sink.try_release().is_ok());
+///
+/// # #[cfg(feature = "alloc")]
+/// # {
+/// use confined_io::amplify_io::alloc::vec::Vec;
 ///
 /// let mut writer = NonEmptyWriter::<Vec<u8>, 4>::vec();
 /// writer.write_all(&[0xCA, 0xFE]).unwrap();
-/// assert_eq!(writer.count_u8(), 2);
 /// # #[cfg(feature = "confined")]
 /// # {
 /// let blob = writer.clone().into_confined().unwrap();
 /// assert_eq!(blob.as_slice(), &[0xCA, 0xFE]);
 /// # }
 /// assert_eq!(writer.try_release().unwrap(), [0xCA, 0xFE]);
+/// # }
 /// ```
 ///
 /// Inverted bounds (`MIN > MAX`) are rejected at build time:
@@ -78,7 +92,7 @@ use crate::{U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 /// ```compile_fail,E0080
 /// use confined_io::ConfinedWriter;
 ///
-/// let _ = ConfinedWriter::<Vec<u8>, 4, 3>::vec();
+/// let _ = ConfinedWriter::<_, 4, 3>::sink();
 /// ```
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ConfinedWriter<W, const MIN: usize, const MAX: usize> {
@@ -308,7 +322,7 @@ impl<W, const MAX: usize> ConfinedWriter<W, ZERO, MAX> {
     /// ```compile_fail,E0599
     /// use confined_io::NonEmptyWriter;
     ///
-    /// let writer = NonEmptyWriter::<Vec<u8>, 8>::vec();
+    /// let writer = NonEmptyWriter::<_, 8>::sink();
     /// let _ = writer.release();
     /// ```
     #[inline]
@@ -325,6 +339,7 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<NullIo, MIN, MAX> {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl<const MIN: usize, const MAX: usize> ConfinedWriter<Vec<u8>, MIN, MAX> {
     /// Creates a confined in-memory byte buffer writer starting from an empty
     /// [`Vec<u8>`], even when `MIN > 0`.
@@ -392,6 +407,7 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<Vec<u8>, MIN, MAX> {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl<const MIN: usize, const MAX: usize> ConfinedWriter<VecDeque<u8>, MIN, MAX> {
     /// Creates a confined in-memory byte deque writer starting from an empty
     /// [`VecDeque<u8>`], even when `MIN > 0`.
@@ -432,6 +448,7 @@ impl<const MIN: usize, const MAX: usize> ConfinedWriter<VecDeque<u8>, MIN, MAX> 
     }
 }
 
+#[cfg(feature = "alloc")]
 impl<const MIN: usize, const MAX: usize> ConfinedWriter<CursorDeque<VecDeque<u8>>, MIN, MAX> {
     /// Creates a confined [`CursorDeque`] writer starting from an empty
     /// [`VecDeque<u8>`] with its write-end position capped at `MAX` via
@@ -496,8 +513,42 @@ impl<W, const MIN: usize, const MAX: usize> AsRef<W> for ConfinedWriter<W, MIN, 
     }
 }
 
+impl<W: traits::Write, const MIN: usize, const MAX: usize> traits::Write
+    for ConfinedWriter<W, MIN, MAX>
+{
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if buf.len() > MAX - self.count {
+            return Err(ConfinedIoError::Oversize {
+                count: self.count.saturating_add(buf.len()),
+                max: MAX,
+            }
+            .into());
+        }
+        let written = self.writer.write(buf)?;
+        if written > buf.len() {
+            static OVERREPORT: StaticIoError = StaticIoError::new(
+                ErrorKind::InvalidData,
+                "inner writer reported more bytes than provided buffer",
+            );
+            return Err(IoError::from_static(&OVERREPORT));
+        }
+        self.count += written;
+        Ok(written)
+    }
+
+    #[inline]
+    fn flush(&mut self) -> IoResult<()> {
+        self.writer.flush()
+    }
+}
+
+#[cfg(feature = "std")]
 const VECTORED_BATCH_SIZE: usize = 64;
 
+#[cfg(feature = "std")]
 impl<W: io::Write, const MIN: usize, const MAX: usize> io::Write for ConfinedWriter<W, MIN, MAX> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if buf.is_empty() {
@@ -565,28 +616,28 @@ impl<W: io::Write, const MIN: usize, const MAX: usize> io::Write for ConfinedWri
     }
 }
 
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(all(feature = "std", any(unix, target_os = "wasi")))]
 impl<W: AsFd, const MIN: usize, const MAX: usize> AsFd for ConfinedWriter<W, MIN, MAX> {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.writer.as_fd()
     }
 }
 
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(all(feature = "std", any(unix, target_os = "wasi")))]
 impl<W: AsRawFd, const MIN: usize, const MAX: usize> AsRawFd for ConfinedWriter<W, MIN, MAX> {
     fn as_raw_fd(&self) -> RawFd {
         self.writer.as_raw_fd()
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "std", windows))]
 impl<W: AsSocket, const MIN: usize, const MAX: usize> AsSocket for ConfinedWriter<W, MIN, MAX> {
     fn as_socket(&self) -> BorrowedSocket<'_> {
         self.writer.as_socket()
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "std", windows))]
 impl<W: AsRawSocket, const MIN: usize, const MAX: usize> AsRawSocket
     for ConfinedWriter<W, MIN, MAX>
 {

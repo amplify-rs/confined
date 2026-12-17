@@ -20,6 +20,7 @@
 // the License.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -31,36 +32,37 @@
 //! - [`ConfinedReader<R, MIN, MAX>`]: bounds the number of bytes read from `R`
 //!   to `MIN..=MAX`.
 //! - [`ConfinedWriter<W, MIN, MAX>`]: bounds the number of bytes written to `W`
-//!   to `MIN..=MAX`. With the default-enabled `confined` feature, in-memory
+//!   to `MIN..=MAX`. With the `alloc` and `confined` features, in-memory
 //!   writers finalize directly into `confined::Confined<Vec<u8>, MIN, MAX>` or
 //!   `confined::Confined<VecDeque<u8>, MIN, MAX>` (including bounded seekable
-//!   [`amplify_io::CursorDeque`] buffers via [`ConfinedWriter::cursor_deque`])
-//!   via `into_confined`.
+//!   `amplify_io::CursorDeque` buffers via `ConfinedWriter::cursor_deque`) via
+//!   `into_confined`.
 //! - [`ConfinedIo<S, READ_MIN, READ_MAX, WRITE_MIN, WRITE_MAX>`]: bounds both
 //!   read and write byte counts independently on a bidirectional stream `S` and
-//!   integrates with [`amplify_io::SplitIo`] to split into [`ConfinedReader`]
-//!   and [`ConfinedWriter`] halves and rejoin them without losing byte counts
-//!   or confinement guarantees.
+//!   (under `std`) integrates with `amplify_io::SplitIo` to split into
+//!   [`ConfinedReader`] and [`ConfinedWriter`] halves and rejoin them without
+//!   losing byte counts or confinement guarantees.
 //! - Ready-made size aliases (`Tiny*`, `Small*`, `Medium*`, `Large*`,
 //!   `NonEmpty*`) aligned with `confined`'s prefix conventions (`0..=U8MAX`,
 //!   `0..=U16MAX`, `0..=U24MAX`, `0..=U32MAX`, and `1..=MAX`).
 //!
-//! Disable default features (`default-features = false`) to use the bounded
-//! stream adapters without pulling in `confined` or `collections-traits`. With
-//! the `confined` feature enabled, borrow a confined deque via
-//! `CursorDeque::new(deque.as_unconfined())` for read/seek access without
-//! exposing mutable access to the underlying deque.
+//! Disable default features (`default-features = false`) for `core`-only
+//! `no_std` support, enable `alloc` for heap-backed buffers and custom
+//! [`amplify_io::IoError`] payloads, and enable `confined` for `Confined`
+//! collection finalizers and conversions.
 //!
 //! # Accounting & Handle Scope
 //!
 //! Only bytes transferred through a confined adapter are counted and bounded.
 //! Shared references obtained via `as_unconfined`, [`AsRef`],
-//! [`amplify_io::StreamReader::as_stream`],
-//! [`amplify_io::StreamWriter::as_stream`], or OS descriptor/socket traits can
+//! `amplify_io::StreamReader::as_stream`,
+//! `amplify_io::StreamWriter::as_stream`, or OS descriptor/socket traits can
 //! perform uncounted I/O directly on handles such as `&File`, `&TcpStream`, or
 //! `&UnixStream`. Keep underlying handles private when enforcing strict byte
 //! quotas.
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
 /// Re-export of the `amplify_io` dependency.
 pub extern crate amplify_io;
 #[cfg(feature = "confined")]
@@ -125,6 +127,45 @@ const fn max_usize(bits: u32) -> usize {
 struct ReadmeDoctests;
 
 #[cfg(test)]
+mod max_usize_and_constants {
+    use super::*;
+
+    fn capped(bits: u32) -> usize {
+        usize::try_from((1u128 << bits) - 1).unwrap_or(usize::MAX)
+    }
+
+    #[test]
+    fn max_usize_covers_zero_sub_pointer_exact_and_capped_widths() {
+        assert_eq!(max_usize(0), 0);
+        assert_eq!(max_usize(1), 1);
+        assert_eq!(max_usize(8), 0xFF);
+        assert_eq!(max_usize(usize::BITS - 1), usize::MAX >> 1);
+        assert_eq!(max_usize(usize::BITS), usize::MAX);
+        assert_eq!(max_usize(usize::BITS + 1), usize::MAX);
+        assert_eq!(max_usize(u32::MAX), usize::MAX);
+    }
+
+    #[test]
+    fn constants_are_sorted_and_capped_at_pointer_width() {
+        assert_eq!(ZERO, 0);
+        assert_eq!(ONE, 1);
+        assert_eq!(U8MAX, 255);
+        assert_eq!(U16MAX, 65_535);
+        assert_eq!(U24MAX, capped(24));
+        assert_eq!(U32MAX, capped(32));
+        assert_eq!(U40MAX, capped(40));
+        assert_eq!(U48MAX, capped(48));
+        assert_eq!(U56MAX, capped(56));
+        assert_eq!(U64MAX, capped(64));
+
+        let bounds = [
+            ZERO, ONE, U8MAX, U16MAX, U24MAX, U32MAX, U40MAX, U48MAX, U56MAX, U64MAX,
+        ];
+        assert!(bounds.is_sorted());
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use std::collections::{HashSet, VecDeque};
     use std::error::Error as _;
@@ -140,44 +181,6 @@ mod tests {
     use amplify_num::u24;
 
     use super::*;
-
-    mod max_usize_and_constants {
-        use super::*;
-
-        fn capped(bits: u32) -> usize {
-            usize::try_from((1u128 << bits) - 1).unwrap_or(usize::MAX)
-        }
-
-        #[test]
-        fn max_usize_covers_zero_sub_pointer_exact_and_capped_widths() {
-            assert_eq!(max_usize(0), 0);
-            assert_eq!(max_usize(1), 1);
-            assert_eq!(max_usize(8), 0xFF);
-            assert_eq!(max_usize(usize::BITS - 1), usize::MAX >> 1);
-            assert_eq!(max_usize(usize::BITS), usize::MAX);
-            assert_eq!(max_usize(usize::BITS + 1), usize::MAX);
-            assert_eq!(max_usize(u32::MAX), usize::MAX);
-        }
-
-        #[test]
-        fn constants_are_sorted_and_capped_at_pointer_width() {
-            assert_eq!(ZERO, 0);
-            assert_eq!(ONE, 1);
-            assert_eq!(U8MAX, 255);
-            assert_eq!(U16MAX, 65_535);
-            assert_eq!(U24MAX, capped(24));
-            assert_eq!(U32MAX, capped(32));
-            assert_eq!(U40MAX, capped(40));
-            assert_eq!(U48MAX, capped(48));
-            assert_eq!(U56MAX, capped(56));
-            assert_eq!(U64MAX, capped(64));
-
-            let bounds = [
-                ZERO, ONE, U8MAX, U16MAX, U24MAX, U32MAX, U40MAX, U48MAX, U56MAX, U64MAX,
-            ];
-            assert!(bounds.is_sorted());
-        }
-    }
 
     struct PartialStream {
         read_data: Vec<u8>,
