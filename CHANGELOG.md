@@ -132,6 +132,10 @@ and `cargo test`, but not by `cargo check`.
   under `std`.
 - Fixed-length `array` module (`Array`, `Bytes`, `Bytes4`, `Bytes16`, `Bytes20`,
   `Bytes32`, `Bytes32StrRev`, `Bytes64`) with optional `rand` generation.
+- Restricted character-set `charset` and `rstring` modules: `RestrictedCharSet`,
+  `CharsetError`, 21 core-compatible ASCII character-set enums (`Alpha*`,
+  `Dec*`, `HexDec*`), and (under `ascii`) `AsciiSym`, `AsciiPrintable`,
+  `RString`, `InvalidRString`, `*RString` aliases, and `rstr!`.
 - Allocation-free lower/uppercase hex formatting. Alternate formatting (`#`)
   abbreviates blobs longer than 16 bytes to their first and last eight bytes.
 

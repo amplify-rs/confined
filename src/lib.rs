@@ -75,6 +75,9 @@ pub use collections::hashbrown;
 pub use collections::heapless;
 
 pub mod array;
+pub mod charset;
+#[cfg(feature = "ascii")]
+pub mod rstring;
 mod error;
 mod base;
 mod specifics;
@@ -90,11 +93,14 @@ mod macros;
 pub use aliases::*;
 pub use array::*;
 pub use base::{Confined, Entry, ItemLen};
+pub use charset::*;
 pub use error::Error;
 #[cfg(feature = "heapless")]
 pub use fixed::*;
 #[cfg(feature = "ascii")]
 pub use imp::AsciiError;
+#[cfg(feature = "ascii")]
+pub use rstring::*;
 
 /// Constant for a minimal size of a confined collection.
 pub const ZERO: usize = 0;

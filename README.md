@@ -518,6 +518,7 @@ followed by a collection suffix, for example `TinyVec<T>` or
 |------------------------|---------------------------------|--------------------|
 | `String`               | `String`                        | `alloc`            |
 | `Ascii`                | `AsciiString`                   | `ascii`            |
+| `RString`              | `RString<C1, C, MIN, MAX>`      | `ascii`            |
 | `Blob`                 | `Vec<u8, A>` (`A = Global`)     | `alloc`            |
 | `Vec`                  | `Vec<T, A>` (`A = Global`)      | `alloc`            |
 | `Deque`                | `VecDeque<T>`                   | `alloc`            |
@@ -703,6 +704,28 @@ assert_eq!(
 
 # }
 Ok::<(), Box<dyn std::error::Error> > (())
+```
+
+### Restricted character-set strings (`RString`)
+
+The `charset` module defines `RestrictedCharSet`, `CharsetError`, and 21
+core-compatible ASCII character-set enums (`Alpha`, `AlphaCaps`, `AlphaSmall`,
+`AlphaNum`, `Dec`, `HexDecCaps`, `HexDecSmall`, and their `*Dot`, `*Dash`, and
+`*Lodash` variants). With the `ascii` feature, `AsciiSym`, `AsciiPrintable`,
+`RString<C1, C, MIN, MAX>`, `InvalidRString`, `*RString` aliases, and `rstr!`
+enforce both length bounds and leading/subsequent character-set invariants:
+
+```rust
+# #[cfg(feature = "ascii")]
+# {
+use confined::{rstr, AlphaCaps, AlphaNumLodash, InvalidRString, RString};
+
+type Ident = RString<AlphaCaps, AlphaNumLodash, 1, 16>;
+
+let id: Ident = rstr!("Asset_01");
+assert_eq!(id.as_str(), "Asset_01");
+assert!(matches!("1bad".parse::<Ident>(), Err(InvalidRString::DisallowedFirst(_, '1'))));
+# }
 ```
 
 ### Errors

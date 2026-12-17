@@ -58,6 +58,22 @@ macro_rules! medium_s {
     };
 }
 
+/// Helper macro to construct a restricted string [`RString`](crate::RString).
+#[macro_export]
+#[cfg(feature = "ascii")]
+macro_rules! rstr {
+    ($lit:literal) => {
+        $crate::RString::from($lit)
+    };
+    ($val:expr) => {
+        $crate::RString::try_from($val).expect("hardcoded parameter is not a valid RString")
+    };
+    ($fmt:literal, $($arg:expr),+ $(,)?) => {
+        $crate::RString::try_from($crate::alloc::format!($fmt, $($arg),+))
+            .expect("invalid RString from formatter")
+    };
+}
+
 /// Helper macro to construct confined blob of a [`TinyBlob`](crate::TinyBlob)
 /// type
 #[macro_export]
