@@ -37,6 +37,9 @@ use confined::Confined;
 
 type Bytes<const MIN: usize, const MAX: usize> = Confined<Vec<u8>, MIN, MAX>;
 type Text<const MIN: usize, const MAX: usize> = Confined<String, MIN, MAX>;
+type Ascii<const MIN: usize, const MAX: usize> = Confined<confined::AsciiString, MIN, MAX>;
+type Ident<const MIN: usize, const MAX: usize> =
+    Confined<confined::AsciiString<confined::AlphaUpper, confined::AlphaNum>, MIN, MAX>;
 type Map<const MIN: usize, const MAX: usize> = Confined<BTreeMap<u8, char>, MIN, MAX>;
 
 fn bytes<const MIN: usize, const MAX: usize>(items: &[u8]) -> Bytes<MIN, MAX> {
@@ -80,6 +83,8 @@ mod unchecked_access {
         assert_not_impl!(Bytes<1, 3>: DerefMut);
         assert_not_impl!(Bytes<0, 3>: DerefMut);
         assert_not_impl!(Text<1, 3>: DerefMut);
+        assert_not_impl!(Ascii<1, 3>: DerefMut);
+        assert_not_impl!(Ident<1, 3>: DerefMut);
         assert_not_impl!(Map<1, 3>: DerefMut);
     }
 
@@ -89,6 +94,8 @@ mod unchecked_access {
         assert_not_impl!(Bytes<1, 3>: BorrowMut<Vec<u8>>);
         assert_not_impl!(Text<1, 3>: AsMut<String>);
         assert_not_impl!(Text<1, 3>: BorrowMut<String>);
+        assert_not_impl!(Ascii<1, 3>: AsMut<confined::AsciiString>);
+        assert_not_impl!(Ascii<1, 3>: BorrowMut<confined::AsciiString>);
         assert_not_impl!(Map<1, 3>: AsMut<BTreeMap<u8, char>>);
         assert_not_impl!(Map<1, 3>: BorrowMut<BTreeMap<u8, char>>);
     }
@@ -97,6 +104,8 @@ mod unchecked_access {
     fn collection_with_a_minimum_has_no_default() {
         assert_not_impl!(Bytes<1, 3>: Default);
         assert_not_impl!(Text<1, 3>: Default);
+        assert_not_impl!(Ascii<1, 3>: Default);
+        assert_not_impl!(Ident<1, 3>: Default);
         assert_not_impl!(Map<1, 3>: Default);
     }
 
@@ -104,6 +113,8 @@ mod unchecked_access {
     fn collection_without_a_minimum_has_a_default() {
         assert_impl::<Bytes<0, 3>>();
         assert_impl::<Text<0, 3>>();
+        assert_impl::<Ascii<0, 3>>();
+        assert_impl::<Ident<0, 3>>();
         assert_impl::<Map<0, 3>>();
     }
 
@@ -111,6 +122,7 @@ mod unchecked_access {
     fn collection_is_never_extended_without_a_check() {
         assert_not_impl!(Bytes<0, 3>: Extend<u8>);
         assert_not_impl!(Text<0, 3>: Extend<char>);
+        assert_not_impl!(Ascii<0, 3>: Extend<confined::AsciiChar>);
         assert_not_impl!(Map<0, 3>: Extend<(u8, char)>);
     }
 
@@ -118,6 +130,7 @@ mod unchecked_access {
     fn collection_is_never_collected_without_a_check() {
         assert_not_impl!(Bytes<0, 3>: FromIterator<u8>);
         assert_not_impl!(Text<0, 3>: FromIterator<char>);
+        assert_not_impl!(Ascii<0, 3>: FromIterator<confined::AsciiChar>);
         assert_not_impl!(Map<0, 3>: FromIterator<(u8, char)>);
     }
 
@@ -127,12 +140,16 @@ mod unchecked_access {
         assert_not_impl!(Bytes<0, 3>: From<&'static [u8]>);
         assert_not_impl!(Text<0, 3>: From<String>);
         assert_not_impl!(Text<0, 3>: From<&'static str>);
+        assert_not_impl!(Ascii<0, 3>: From<confined::AsciiString>);
+        assert_not_impl!(Ascii<0, 3>: From<&'static str>);
         assert_not_impl!(Map<0, 3>: From<BTreeMap<u8, char>>);
     }
 
     #[test]
     fn string_is_never_written_without_a_check() {
         assert_not_impl!(Text<0, 3>: fmt::Write);
+        assert_not_impl!(Ascii<0, 3>: fmt::Write);
+        assert_not_impl!(Ident<0, 3>: fmt::Write);
     }
 }
 
@@ -400,6 +417,11 @@ mod layout {
     fn wrapper_has_the_size_of_the_collection() {
         assert_eq!(size_of::<Bytes<1, 3>>(), size_of::<Vec<u8>>());
         assert_eq!(size_of::<Text<1, 3>>(), size_of::<String>());
+        assert_eq!(size_of::<Ascii<1, 3>>(), size_of::<confined::AsciiString>());
+        assert_eq!(
+            size_of::<Ident<1, 3>>(),
+            size_of::<confined::AsciiString<confined::AlphaUpper, confined::AlphaNum>>()
+        );
         assert_eq!(size_of::<Map<1, 3>>(), size_of::<BTreeMap<u8, char>>());
     }
 

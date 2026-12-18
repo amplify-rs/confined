@@ -239,7 +239,6 @@ fn string_constructors_use_bytes_instead_of_character_count() {
     assert_eq!(string.len(), 4);
 }
 
-#[cfg(feature = "ascii")]
 #[test]
 fn ascii_iterator_constructors_validate_actual_bytes_without_eager_reservation() {
     use confined::ascii::{AsciiChar, AsciiString};

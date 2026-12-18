@@ -58,20 +58,96 @@ macro_rules! medium_s {
     };
 }
 
-/// Helper macro to construct a restricted string [`RString`](crate::RString).
+/// Helper macro to construct a compile-time validated
+/// [`TinyAscii`](crate::TinyAscii) string.
 #[macro_export]
-#[cfg(feature = "ascii")]
-macro_rules! rstr {
-    ($lit:literal) => {
-        $crate::RString::from($lit)
+macro_rules! tiny_ascii {
+    () => {
+        $crate::TinyAscii::<$crate::AsciiChar, $crate::AsciiChar>::new()
     };
-    ($val:expr) => {
-        $crate::RString::try_from($val).expect("hardcoded parameter is not a valid RString")
+    ($lit:literal $(, $c:ty $(, $rest:ty)?)? $(,)?) => {{
+        const LEN: usize = ::core::primitive::str::len($lit);
+        $crate::Confined::<$crate::AsciiString<_, _>, { $crate::ZERO }, { $crate::U8MAX }>::__from_astr::<LEN>(
+            $crate::astr!($lit $(, $c $(, $rest)?)?),
+        )
+    }};
+    ($c:ty $(, $rest:ty)? $(,)?) => {
+        $crate::TinyAscii::<$c $(, $rest)?>::new()
     };
-    ($fmt:literal, $($arg:expr),+ $(,)?) => {
-        $crate::RString::try_from($crate::alloc::format!($fmt, $($arg),+))
-            .expect("invalid RString from formatter")
+}
+
+/// Helper macro to construct a compile-time validated
+/// [`SmallAscii`](crate::SmallAscii) string.
+#[macro_export]
+macro_rules! small_ascii {
+    () => {
+        $crate::SmallAscii::<$crate::AsciiChar, $crate::AsciiChar>::new()
     };
+    ($lit:literal $(, $c:ty $(, $rest:ty)?)? $(,)?) => {{
+        const LEN: usize = ::core::primitive::str::len($lit);
+        $crate::Confined::<$crate::AsciiString<_, _>, { $crate::ZERO }, { $crate::U16MAX }>::__from_astr::<LEN>(
+            $crate::astr!($lit $(, $c $(, $rest)?)?),
+        )
+    }};
+    ($c:ty $(, $rest:ty)? $(,)?) => {
+        $crate::SmallAscii::<$c $(, $rest)?>::new()
+    };
+}
+
+/// Helper macro to construct a compile-time validated
+/// [`MediumAscii`](crate::MediumAscii) string.
+#[macro_export]
+macro_rules! medium_ascii {
+    () => {
+        $crate::MediumAscii::<$crate::AsciiChar, $crate::AsciiChar>::new()
+    };
+    ($lit:literal $(, $c:ty $(, $rest:ty)?)? $(,)?) => {{
+        const LEN: usize = ::core::primitive::str::len($lit);
+        $crate::Confined::<$crate::AsciiString<_, _>, { $crate::ZERO }, { $crate::U24MAX }>::__from_astr::<LEN>(
+            $crate::astr!($lit $(, $c $(, $rest)?)?),
+        )
+    }};
+    ($c:ty $(, $rest:ty)? $(,)?) => {
+        $crate::MediumAscii::<$c $(, $rest)?>::new()
+    };
+}
+
+/// Helper macro to construct a compile-time length- and charset-validated
+/// [`Confined`](crate::Confined) ASCII string (`ConfinedAscii` /
+/// `NonEmptyAscii` / `LargeAscii`).
+///
+/// ```
+/// # use confined::{AlphaNumUnderscore, AlphaUnderscore, NonEmptyAscii, confined_ascii};
+/// type Ident = NonEmptyAscii<8, AlphaUnderscore, AlphaNumUnderscore>;
+/// let id: Ident = confined_ascii!("Asset_1", AlphaUnderscore, AlphaNumUnderscore);
+/// assert_eq!(id.as_str(), "Asset_1");
+/// ```
+///
+/// Both character-set violations and confinement length violations fail at
+/// compile time:
+///
+/// ```compile_fail
+/// # use confined::{HexLower, NonEmptyAscii, confined_ascii};
+/// let _: NonEmptyAscii<8, HexLower> = confined_ascii!("not_hex!", HexLower);
+/// ```
+///
+/// ```compile_fail,E0080
+/// # use confined::{NonEmptyAscii, confined_ascii};
+/// let _: NonEmptyAscii<4> = confined_ascii!("");
+/// ```
+///
+/// ```compile_fail,E0080
+/// # use confined::{NonEmptyAscii, confined_ascii};
+/// let _: NonEmptyAscii<4> = confined_ascii!("too_long");
+/// ```
+#[macro_export]
+macro_rules! confined_ascii {
+    ($lit:literal $(, $c:ty $(, $rest:ty)?)? $(,)?) => {{
+        const LEN: usize = ::core::primitive::str::len($lit);
+        $crate::Confined::<$crate::AsciiString<_, _>, _, _>::__from_astr::<LEN>(
+            $crate::astr!($lit $(, $c $(, $rest)?)?),
+        )
+    }};
 }
 
 /// Helper macro to construct confined blob of a [`TinyBlob`](crate::TinyBlob)

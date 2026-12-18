@@ -65,19 +65,15 @@
 #[cfg(feature = "alloc")]
 pub extern crate alloc;
 
-#[cfg(feature = "ascii")]
-pub extern crate ascii;
 #[cfg(feature = "indexmap")]
 pub extern crate indexmap;
+pub use amplify_ascii::{self as ascii, *};
 #[cfg(feature = "hashbrown")]
 pub use collections::hashbrown;
 #[cfg(feature = "heapless")]
 pub use collections::heapless;
 
 pub mod array;
-pub mod charset;
-#[cfg(feature = "ascii")]
-pub mod rstring;
 mod error;
 mod base;
 mod specifics;
@@ -93,14 +89,11 @@ mod macros;
 pub use aliases::*;
 pub use array::*;
 pub use base::{Confined, Entry, ItemLen};
-pub use charset::*;
 pub use error::Error;
 #[cfg(feature = "heapless")]
 pub use fixed::*;
-#[cfg(feature = "ascii")]
-pub use imp::AsciiError;
-#[cfg(feature = "ascii")]
-pub use rstring::*;
+#[cfg(feature = "alloc")]
+pub use imp::ConfinedAsciiError;
 
 /// Constant for a minimal size of a confined collection.
 pub const ZERO: usize = 0;

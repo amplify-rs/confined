@@ -17,13 +17,13 @@ resource limitations are documented in [SECURITY.md](./SECURITY.md).
 | The MSRV is Rust 1.100.0 and the crate uses edition 2024.                                                                                                                                                                                   | Update the Rust toolchain; dependent crates need not change their edition.                                                                                                                                                                                     |
 | `VecDeque`: `pop_front`, `pop_back`, `truncate` and `drain` exist only when `MIN_LEN` is 0, like `pop` of `Vec`.                                                                                                                            | Use `remove(index)`, which checks the lower bound.                                                                                                                                                                                                             |
 | `entry()` returns `confined::Entry` instead of the entry of the wrapped map. The new type can't remove the entry.                                                                                                                           | Use `key`, `or_insert`, `or_insert_with`, `or_default` and `and_modify`; `or_insert_with_key` is available only for built-in maps. Remove with `remove(&key)` of the confined map.                                                                             |
-| The blanket `FromStr` implementation is replaced with implementations for `String` and `AsciiString`. `FromStr::Err` is `Error` for `String` (it was `Infallible`) and `AsciiError` for `AsciiString` (it was `AsAsciiStrError`).           | Handle the error.                                                                                                                                                                                                                                              |
+| The blanket `FromStr` implementation is replaced with implementations for `String` and `AsciiString<C, Rest>`. `FromStr::Err` is `Error` for `String` (it was `Infallible`) and `ConfinedAsciiError` for `AsciiString<C, Rest>` (it was `AsAsciiStrError`). | Handle the error. |
 | `"...".parse()`, `FromHex` and `Deserialize` reject the data which do not fit the limits. `FromHex` reports `hex::Error::InvalidLength` with the violated limit and the number of bytes.                                                    | None. The data which were accepted in violation of the limits are an error now.                                                                                                                                                                                |
 | `Confined` has no struct-level collection bound; size-aware methods require `ItemLen: collections::CollectionBase`. `Item` is inherited; `Access`, `ViaCollection` and `ViaCollectionAlloc` are removed.                                    | Ordinary custom collections can use `impl ItemLen for MyCollection {}`. Implement `CollectionBase` for `Item`, `item_count`, `push` and `clear`; override length/growth/capacity hooks where needed.                                                           |
 | `Collection` now adds only `with_capacity` and the `Default` / `Extend` / `FromIterator` construction requirements to `CollectionBase`.                                                                                                     | Use `CollectionBase` for basic collection operations instead of unnecessarily requiring construction traits.                                                                                                                                                   |
 | The map API uses `CollectionMap`; `entry()` separately requires `CollectionEntry` and `MapEntry`. Set operations use `CollectionSet` where available.                                                                                       | Entry-less maps can use generic `insert`, `get_mut`, `values_mut` and retention methods. Add `CollectionEntry` only when implementing an entry API.                                                                                                            |
 | Allocation is an explicit `alloc` feature. Default features are `std` + `hex`; `std`, `ascii`, `indexmap` and `hashbrown` imply `alloc`, while `heapless`, `serde` and `hex` do not.                                                         | With defaults disabled, enable `alloc` for allocating collections. Use `heapless` for fixed-capacity storage without an allocator. Stateful streaming I/O lives in the companion `confined_io` crate.                                               |
-| `serde` no longer enables `ascii?/serde`. ASCII serialization now needs `ascii-serde`, which enables `ascii`, `serde`, `std` and `ascii/serde`; `all` includes it.                                                                          | Replace `ascii,serde` with `ascii-serde` when serializing ASCII collections. Bare-metal `ascii` + `serde` builds without ASCII serialization; ASCII 1.1's serde code unconditionally imports `std`.                                                            |
+| The external `ascii` 1.1 crate is replaced by `amplify_ascii` 0.2.0 (`confined::ascii` and crate-root re-exports). `AsciiString<C = AsciiChar, Rest = C>` unifies unrestricted and character-set restricted ASCII strings under `alloc`; `ascii` is now a backwards-compatible alias for `alloc`, and `ascii-serde` is an alias for `ascii` + `serde`. | Import ASCII types from `confined` or `confined::ascii`; `alloc` + `serde` enables `AsciiString` serialization even in `no_std` and on Cortex-M0. |
 | `Error` adds `CapacityExceeded { len }` for native capacity/allocation failure.                                                                                                                                                             | Update exhaustive matches and distinguish native capacity failure from the confinement `Oversize` error.                                                                                                                                                       |
 | `with()`, `with_in()` and `with_key_value()` fail to build unless `MIN_LEN <= 1 <= MAX_LEN`. `with()` and `with_in()` also require `MAX_LEN >= MAX_ITEM_LEN` (`char::MAX_LEN_UTF8` for `String`).                                           | Construct a value with a valid length using `try_from` or `parse`.                                                                                                                                                                                             |
 | `try_from` and the constructors built on it fail to build for a type with `MIN_LEN > MAX_LEN`.                                                                                                                                              | Fix the limits. Such a type could never hold a value.                                                                                                                                                                                                          |
@@ -72,10 +72,10 @@ and `cargo test`, but not by `cargo check`.
   `insert` and `entry` return `CapacityExceeded` for exhausted native storage.
 - Allocating serde integrations now follow the explicit `alloc` feature,
   while `serde` alone remains allocator-free.
-- No-default builds and bare-metal `ascii` + `serde` builds no longer inherit
-  unwanted allocation or the upstream ASCII serde dependency on `std`.
-  ASCII itself still requires pointer atomics because of an upstream `Arc`
-  import; Cortex-M0 supports the non-ASCII configurations only.
+- No-default builds no longer inherit unwanted allocation, and `amplify_ascii`
+  supports `no_std` + `alloc` + `serde` without requiring `std` or pointer
+  atomics (including Cortex-M0 `thumbv6m-none-eabi` and Cortex-M4
+  `thumbv7em-none-eabi`).
 - `U24MAX`, `U32MAX`, `U40MAX`, `U48MAX`, `U56MAX` and `U64MAX` are capped at
   `usize::MAX` on narrower targets; `amplify_num` conversions do not use
   truncating intermediate casts.
@@ -115,27 +115,33 @@ and `cargo test`, but not by `cargo check`.
 
 ### Added
 
-- Companion `confined_io` workspace crate (in `io/`) providing byte-confined
-  streaming I/O and the `confined_io::amplify_io` re-export: `ConfinedReader`
-  (including bounded `Read::read_to_end` and whole-stream `read_to_eof` /
-  `read_to_eof_string`), `ConfinedWriter` (including `vec`, `deque`, and
-  `cursor_deque` backed by `amplify_io::CursorDeque::with_write_limit`),
-  `ConfinedIo` (integrating with `amplify_io::SplitIo` and `IoPair`),
-  `ConfinedIoError` (including `from_io_error` and `from_amplify_error`),
-  `UnfinishedIoError`, and `Tiny*` / `Small*` / `Medium*` / `Large*` /
-  `NonEmpty*` stream aliases. Its optional, default-enabled `confined` feature
-  gates `read_confined`, `read_confined_string`, `into_confined`,
-  `try_with_capacity`, and `From<...> for confined::Error`; confined deques can
-  be borrowed via `CursorDeque::new(deque.as_unconfined())`.
+- Companion `confined_io` workspace crate (in `io/`) providing `no_std`
+  (`core` and `alloc`) and `std` byte-confined streaming I/O and the
+  `confined_io::amplify_io` re-export: `ConfinedReader` (including bounded
+  `Read::read_to_end` and whole-stream `read_to_eof*` / `read_to_eof_string*`),
+  `ConfinedWriter` (including `sink`, `vec`, `deque`, and `cursor_deque` backed
+  by `amplify_io::CursorDeque::with_write_limit`), `ConfinedIo` (integrating
+  with `amplify_io::SplitIo` and `IoPair`), `ConfinedIoError` (including
+  `from_io_error` and `from_amplify_error`), `UnfinishedIoError`, and `Tiny*` /
+  `Small*` / `Medium*` / `Large*` / `NonEmpty*` stream aliases. Its optional,
+  default-enabled `confined` feature gates `read_confined*`,
+  `read_confined_string*`, `into_confined`, `try_with_capacity`, and
+  `From<...> for confined::Error`; confined deques can be borrowed via
+  `CursorDeque::new(deque.as_unconfined())`.
 - `Confined::<Vec<u8, A>, MIN_LEN, MAX_LEN>::try_from_read` and
-  `try_from_read_in`, plus `Confined::<String, MIN_LEN, MAX_LEN>::try_from_read`
-  under `std`.
+  `try_from_read_in`, `Confined::<String, MIN_LEN, MAX_LEN>::try_from_read`,
+  and `Confined::<AsciiString<C, Rest>, MIN_LEN, MAX_LEN>::try_from_read` under
+  `std`.
 - Fixed-length `array` module (`Array`, `Bytes`, `Bytes4`, `Bytes16`, `Bytes20`,
   `Bytes32`, `Bytes32StrRev`, `Bytes64`) with optional `rand` generation.
-- Restricted character-set `charset` and `rstring` modules: `RestrictedCharSet`,
-  `CharsetError`, 21 core-compatible ASCII character-set enums (`Alpha*`,
-  `Dec*`, `HexDec*`), and (under `ascii`) `AsciiSym`, `AsciiPrintable`,
-  `RString`, `InvalidRString`, `*RString` aliases, and `rstr!`.
+- Unconditional `amplify_ascii` 0.2.0 re-export (`confined::ascii` and crate
+  root) providing `AsciiCharset`, `AsciiChar`, `AsciiPrintable`, 23 restricted
+  ASCII subset enums (`Alpha*`, `Dec*`, `Hex*`, `AlphaNum*`), `AsciiStr`,
+  `AsciiError`, `InvalidAsciiChar`, and `astr!` in allocator-free `#![no_std]`
+  builds, plus (under `alloc`) unified `Confined<AsciiString<C, Rest>, MIN, MAX>`
+  with fallible reservation, `ConfinedAsciiError`, `*Ascii` aliases, and
+  compile-time validated `tiny_ascii!`, `small_ascii!`, `medium_ascii!`, and
+  `confined_ascii!` macros.
 - Allocation-free lower/uppercase hex formatting. Alternate formatting (`#`)
   abbreviates blobs longer than 16 bytes to their first and last eight bytes.
 
@@ -146,10 +152,10 @@ and `cargo test`, but not by `cargo check`.
   (`*OrdSet`), `HashMap`, `BTreeMap` (`*OrdMap`), `IndexSet` and `IndexMap`.
   `ConfinedHashMap` wraps `HashMap<K, V>`; the unported version wrapped
   `HashSet<K, V>`.
-- Constructor macros `tiny_*!`, `small_*!` and `medium_*!` for `s`, `blob`,
-  `vec`, `deque`, `list`, `heap`, `set`, `bset`, `map`, `bmap`, `iset` and
-  `imap`. They do not need any other macro or import in the scope of the
-  caller.
+- Constructor macros `tiny_*!`, `small_*!` and `medium_*!` for `s`, `ascii`,
+  `blob`, `vec`, `deque`, `list`, `heap`, `set`, `bset`, `map`, `bmap`, `iset`
+  and `imap` (plus `confined_ascii!`). They do not need any other macro or
+  import in the scope of the caller.
 - `LinkedList` and `BinaryHeap` confinement. Lists support `push_front`,
   `push_back` and checked `remove(index)`; `pop_front` / `pop_back` on lists
   and `pop` on heaps require `MIN_LEN = 0`.
@@ -188,7 +194,8 @@ and `cargo test`, but not by `cargo check`.
   insertion. UTF-8 strings use `CollectionBytes` for O(1) byte confinement,
   rather than upstream's character-counting `item_count`.
 - `FromStr` for confined `String` and `AsciiString`.
-- `AsciiError` is exported from the crate root under the `ascii` feature.
+- `ConfinedAsciiError` is exported from the crate root under the `alloc`
+  feature; `AsciiError` and `InvalidAsciiChar` are exported unconditionally.
 - `first_mut()` and `last_mut()` for the collections which contain at least
   one item and can be indexed mutably by position.
 - `from_array()` for `Vec`. The length of the array is checked against the
@@ -224,9 +231,10 @@ and `cargo test`, but not by `cargo check`.
 
 ### Changed
 
-- `collections` imports the released `collections-traits` 0.2.0 package,
-  `amplify_num` is 0.6.0-beta.1, and `confined_io` uses `amplify_io` 0.1.0 from
-  crates.io. Downstream manifests no longer need a `[patch]` section.
+- `collections` imports the released `collections-traits` 0.3.0 package,
+  `amplify_ascii` is 0.2.0, `amplify_num` is 0.6.0-beta.1, and `confined_io`
+  uses `amplify_io` 0.2.0 from crates.io. Downstream manifests no longer need a
+  `[patch]` section.
 - `HashMap`, `HashSet`, `IndexMap` and `IndexSet` implementations accept
   `S: BuildHasher`; `Default` is needed only by constructors that use it.
   Existing aliases keep their default hasher. Custom-hasher index collections
@@ -235,8 +243,8 @@ and `cargo test`, but not by `cargo check`.
 - Compile-time bound checks use inline const assertions instead of helper
   structs. String item-size bounds use `char::MAX_LEN_UTF8`, and boolean
   confinement checks use `bool::ok_or`.
-- `Error` and, with `ascii`, `AsciiError` implement `core::error::Error`
-  even without `std`.
+- `Error`, `AsciiError`, `InvalidAsciiChar` and, with `alloc`,
+  `ConfinedAsciiError` implement `core::error::Error` even without `std`.
 - `with()` and `with_key_value()` are available for any bounds that can hold
   exactly one item. `with()` also checks the maximum item size for the
   collection.
@@ -279,15 +287,13 @@ and `cargo test`, but not by `cargo check`.
 - Set `insert` and `retain` methods remain excluded because they overlap
   with generic map inherent methods. `heapless::IndexSet` supports `remove`
   but not `take`.
-- Trees, linked lists and ASCII strings lack fallible upstream reservation
-  and may abort on OOM. `Clone`, `From`, `Default` and explicit infallible
-  constructors follow underlying behavior; fixed-capacity convenience
-  constructors such as `with()` can panic.
+- Trees and linked lists lack fallible upstream reservation and may abort on
+  OOM. `Clone`, `From`, `Default` and explicit infallible constructors follow
+  underlying behavior; fixed-capacity convenience constructors such as `with()`
+  can panic.
 - Generic serde deserialization validates only after constructing the inner
   collection; configure resource limits in the deserializer.
 - Collection bounds do not bound iterator execution time, nested item sizes
   or hashing cost. Hashbrown's default hasher is not collision-DoS resistant;
   use a keyed/randomized hasher for hostile keys.
 - Custom collection length, growth and mutation contracts must be correct.
-- ASCII serialization requires the std-only `ascii-serde` feature, even
-  though `ascii` + `serde` builds without `std`.

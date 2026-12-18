@@ -36,13 +36,13 @@ result or a statement about dependency advisories.
 
 ## Remaining resource risks
 
-**Allocation can still abort.** Trees, linked lists and ASCII strings lack
-fallible upstream reservation. Their growth may abort on OOM even through a
-checked confinement method. `Clone`, `From`, `Default` and explicit infallible
-constructors retain the behavior of the inner collection. Basic convenience
-constructors such as `new()` and `with()` are not general fallible resource
-APIs; `with()` can panic when fixed capacity is insufficient. Prefer checked
-construction and fallible reservation where available.
+**Allocation can still abort.** Trees and linked lists lack fallible upstream
+reservation. Their growth may abort on OOM even through a checked confinement
+method. `Clone`, `From`, `Default` and explicit infallible constructors retain
+the behavior of the inner collection. Basic convenience constructors such as
+`new()` and `with()` are not general fallible resource APIs; `with()` can panic
+when fixed capacity is insufficient. Prefer checked construction and fallible
+reservation where available.
 
 An item which a set already holds, and a key which a map already holds, add
 nothing, so checked `push`, `extend`, `insert` and `entry` handle them without
@@ -150,11 +150,12 @@ which its own `retain` leaves behind: a second panic there aborts the process.
 
 ## Confined I/O and `amplify_io` boundaries
 
-`Confined::<Vec<u8, A>>::try_from_read_in` and
-`Confined::<String>::try_from_read` are provided by `confined` under `std`.
-Stateful stream adapters (`ConfinedReader`, `ConfinedWriter`, `ConfinedIo`,
-`ConfinedIoError`, `UnfinishedIoError`) and `amplify_io` integrations live in
-the companion `confined_io` workspace crate.
+`Confined::<Vec<u8, A>>::try_from_read_in`,
+`Confined::<String>::try_from_read` and
+`Confined::<AsciiString<C, Rest>>::try_from_read` are provided by `confined`
+under `std`. Stateful stream adapters (`ConfinedReader`, `ConfinedWriter`,
+`ConfinedIo`, `ConfinedIoError`, `UnfinishedIoError`) and `amplify_io`
+integrations live in the companion `confined_io` workspace crate.
 
 - **Streaming byte bounds and inner I/O validation**: `ConfinedReader`,
   `ConfinedWriter`, `ConfinedIo`, and `Confined::<Vec<u8, A>>::try_from_read_in`
@@ -208,15 +209,16 @@ features do not require allocation. `ascii`, `indexmap` and `hashbrown` imply
 which supports `core` (`--no-default-features`), `alloc`, `confined`, and `std`
 (default: `std` + `confined`).
 
-`ascii` + `serde` compiles without `std`, but does not enable ASCII
-serialization. The separate `ascii-serde` feature enables `ascii/serde` and
-requires `std` because ASCII 1.1's serde code unconditionally imports it.
-The `all` feature includes this std-only integration.
-
-ASCII 1.1 also imports `alloc::sync::Arc` without a target-atomic guard.
-Consequently `ascii` is unavailable on Cortex-M0 (`thumbv6m-none-eabi`), even
-without serde. The core, heapless and non-ASCII allocating integrations do not
-have that restriction. ASCII is cross-checked on Cortex-M4 instead.
+`amplify_ascii` is unconditionally re-exported (`confined::ascii` and crate
+root), providing allocator-free `no_std` character sets (`AsciiCharset`,
+`AsciiChar`, `AsciiPrintable` and 23 restricted subsets), `AsciiStr` and
+`astr!`. With `alloc`, `Confined<AsciiString<C, Rest>, MIN, MAX>` and
+`ConfinedAsciiError` use fallible reservation on checked construction and
+mutation. `serde` enables `amplify_ascii/serde` without requiring `std`
+(`ascii` and `ascii-serde` remain backwards-compatible feature aliases for
+`alloc` and `ascii` + `serde`), and `amplify_ascii` guards `Arc` conversions
+behind `target_has_atomic = "ptr"`, so both `thumbv6m-none-eabi` (Cortex-M0)
+and `thumbv7em-none-eabi` (Cortex-M4) support `ascii` and `serde`.
 
 The Cortex-M CI checks and allocator-free example link smoke checks cover
 `thumbv6m-none-eabi` and `thumbv7em-none-eabi`; they do not execute on hardware.

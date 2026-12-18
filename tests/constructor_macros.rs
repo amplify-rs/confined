@@ -73,6 +73,47 @@ mod strings {
     }
 }
 
+mod ascii_strings {
+    use confined::{
+        AlphaNumUnderscore, AlphaUnderscore, ConfinedAscii, HexLower, MediumAscii, NonEmptyAscii,
+        SmallAscii, TinyAscii, confined_ascii, medium_ascii, small_ascii, tiny_ascii,
+    };
+
+    #[test]
+    fn empty_form_builds_an_empty_ascii_string() {
+        let tiny: TinyAscii = tiny_ascii!();
+        let small: SmallAscii = small_ascii!();
+        let medium: MediumAscii = medium_ascii!();
+        let typed_tiny: TinyAscii<HexLower> = tiny_ascii!(HexLower);
+        let typed_small: SmallAscii<AlphaUnderscore, AlphaNumUnderscore> =
+            small_ascii!(AlphaUnderscore, AlphaNumUnderscore);
+        let typed_medium: MediumAscii<HexLower> = medium_ascii!(HexLower);
+        assert!(tiny.is_empty());
+        assert!(small.is_empty());
+        assert!(medium.is_empty());
+        assert!(typed_tiny.is_empty());
+        assert!(typed_small.is_empty());
+        assert!(typed_medium.is_empty());
+    }
+
+    #[test]
+    fn literal_and_charset_forms_build_confined_ascii_strings() {
+        let tiny: TinyAscii = tiny_ascii!("hello");
+        let hex: SmallAscii<HexLower> = small_ascii!("deadbeef", HexLower);
+        let ident: MediumAscii<AlphaUnderscore, AlphaNumUnderscore> =
+            medium_ascii!("field_01", AlphaUnderscore, AlphaNumUnderscore);
+        let custom: ConfinedAscii<2, 16, HexLower> = confined_ascii!("cafe", HexLower);
+        let non_empty: NonEmptyAscii<32, AlphaUnderscore, AlphaNumUnderscore> =
+            confined_ascii!("_item_1", AlphaUnderscore, AlphaNumUnderscore);
+
+        assert_eq!(tiny.as_str(), "hello");
+        assert_eq!(hex.as_str(), "deadbeef");
+        assert_eq!(ident.as_str(), "field_01");
+        assert_eq!(custom.as_str(), "cafe");
+        assert_eq!(non_empty.as_str(), "_item_1");
+    }
+}
+
 mod blobs {
     use confined::{MediumBlob, SmallBlob, TinyBlob, medium_blob, small_blob, tiny_blob};
 

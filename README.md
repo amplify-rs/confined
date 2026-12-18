@@ -112,7 +112,7 @@ The compiler contributes three things.
 | Condition                 | Methods                                                                                                                                                                                                                                                                                                                                              |
 |---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `MIN_LEN` is `0`          | `new()`, `new_in()`, `with_capacity()`, `with_capacity_in()`, `try_with_capacity()`, `try_with_capacity_in()`, `Default`, `clear()`; `pop()` on `Vec`, `String`, `AsciiString` and `BinaryHeap`; `pop_front()` and `pop_back()` on `VecDeque` and `LinkedList`; `truncate()` and `drain()` on `VecDeque`; `retain()` on maps; `drain()` on `HashMap` |
-| `MIN_LEN > 0`             | `first()` and `last()` on indexable collections (`Vec`, `VecDeque`, `AsciiString`, `IndexSet`); `first_mut()` and `last_mut()` where the collection also supports mutable indexing (`Vec`, `VecDeque`, `AsciiString`)                                                                                                                                |
+| `MIN_LEN > 0`             | `first()` and `last()` on indexable collections (`Vec`, `VecDeque`, `IndexSet`) and homogeneous `AsciiString<C>` (`first()` and `last_ascii()` on heterogeneous `AsciiString<C, Rest>`); `first_mut()` and `last_mut()` where mutable indexing is supported (`Vec`, `VecDeque`); `set_first()` and `set_last()` on `AsciiString` |
 | `MIN_LEN <= 1 <= MAX_LEN` | `with(item)`, `with_in(item, allocator)`; `with_key_value(k, v)` on maps                                                                                                                                                                                                                                                                             |
 | `MAX_LEN <= U8MAX`        | `len_u8() -> u8`                                                                                                                                                                                                                                                                                                                                     |
 | `MAX_LEN <= U16MAX`       | `len_u16() -> u16`                                                                                                                                                                                                                                                                                                                                   |
@@ -131,7 +131,8 @@ unsafe.
 | `widen::<MIN2, MAX2>()`                           | `MIN2 <= MIN_LEN` and `MAX_LEN <= MAX2`                 |
 | `with(item)`, `with_in(item, allocator)`          | `MIN_LEN <= 1 <= MAX_LEN` and `MAX_LEN >= MAX_ITEM_LEN` |
 | `with_key_value(k, v)`                            | `MIN_LEN <= 1 <= MAX_LEN`                               |
-| `first()`, `last()`, `first_mut()`, `last_mut()`  | `MIN_LEN > 0`                                           |
+| `first()`, `last()`, `first_mut()`, `last_mut()`, `set_first()`, `set_last()`, `last_ascii()` | `MIN_LEN > 0`                                           |
+| `tiny_ascii!`, `small_ascii!`, `medium_ascii!`, `confined_ascii!` | `MIN_LEN <= lit.len() <= MAX_LEN` and charset validity  |
 | `len_u8()`, `len_u16()`, `len_u24()`, `len_u32()` | `MAX_LEN` does not exceed the return type's maximum     |
 | `try_from` and the constructors built on it       | `MIN_LEN <= MAX_LEN`                                    |
 
@@ -151,23 +152,24 @@ confined = { git = "https://github.com/rust-amplify/confined" }
 
 The minimum supported Rust version is 1.100.0; the crate uses edition 2024.
 No downstream `[patch]` is needed: `collections` imports `collections-traits`
-0.2.0 and `amplify_num` is 0.6.0-beta.1 from crates.io.
+0.3.0, `amplify_ascii` is 0.2.0 and `amplify_num` is 0.6.0-beta.1 from
+crates.io.
 
 ### Cargo features
 
 | Feature       |  Default  | What it adds                                                                                                                             |
 |---------------|:---------:|------------------------------------------------------------------------------------------------------------------------------------------|
 | `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies |
-| `alloc`       | via `std` | Allocating collections such as `Vec`, `String`, trees, lists and heaps, usable without `std`                                             |
+| `alloc`       | via `std` | Allocating collections (`Vec`, `String`, `AsciiString`, trees, lists and heaps), usable without `std`                                    |
 | `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc` |
 | `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                         |
-| `ascii`       |    no     | Implies `alloc`; `AsciiString`, `AsciiError`, and the `confined::ascii` re-export                                                        |
+| `ascii`       |    no     | Backwards-compatible alias for `alloc` (`amplify_ascii` is always re-exported as `confined::ascii`)                                      |
 | `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                 |
 | `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                |
 | `heapless`    |    no     | Fixed-capacity collections and the `confined::heapless` re-export; no allocator required                                                 |
-| `serde`       |    no     | `Serialize` / `Deserialize` when the inner collection supports them; does not itself enable `alloc` or ASCII serialization               |
-| `ascii-serde` |    no     | Enables `ascii`, `serde`, `std` and `ascii/serde` for ASCII serialization                                                                |
-| `all`         |    no     | Everything above, including the std-only `ascii-serde` integration                                                                       |
+| `serde`       |    no     | `Serialize` / `Deserialize` when the inner collection supports them; does not itself enable `alloc`                                      |
+| `ascii-serde` |    no     | Backwards-compatible alias for `ascii` + `serde`                                                                                         |
+| `all`         |    no     | Everything above                                                                                                                         |
 
 Default features are `std` + `hex`. With `default-features = false`, the core
 wrapper needs neither `std` nor `alloc`. `heapless`, `serde` and `hex`, alone
@@ -184,11 +186,6 @@ The ready-made index aliases and constructor macros use a default hasher and
 require `std` + `indexmap`. In `no_std` + `alloc`, wrap an index collection with
 an explicit `S: BuildHasher` in `Confined`; `S: Default` is only needed by
 constructors that create a default hasher.
-
-**Breaking feature change:** `ascii` + `serde` now compiles without `std`, but
-does not enable serialization of ASCII collections. Use `ascii-serde` for
-that integration. It requires `std` because ASCII 1.1's serde implementation
-unconditionally imports `std`.
 
 ## Usage
 
@@ -517,8 +514,7 @@ followed by a collection suffix, for example `TinyVec<T>` or
 | Suffix                 | Collection                      | Feature            |
 |------------------------|---------------------------------|--------------------|
 | `String`               | `String`                        | `alloc`            |
-| `Ascii`                | `AsciiString`                   | `ascii`            |
-| `RString`              | `RString<C1, C, MIN, MAX>`      | `ascii`            |
+| `Ascii`                | `AsciiString<C, Rest>`          | `alloc`            |
 | `Blob`                 | `Vec<u8, A>` (`A = Global`)     | `alloc`            |
 | `Vec`                  | `Vec<T, A>` (`A = Global`)      | `alloc`            |
 | `Deque`                | `VecDeque<T>`                   | `alloc`            |
@@ -572,6 +568,7 @@ start with `tiny_`, `small_` or `medium_`:
 | Macro suffix     | Builds                             | Feature            |
 |------------------|------------------------------------|--------------------|
 | `s!`             | a `String` from a string literal   | `alloc`            |
+| `ascii!`         | an `AsciiString<C, Rest>` literal  | `alloc`            |
 | `blob!`          | a `Vec<u8>`                        | `alloc`            |
 | `vec!`           | a `Vec<T>`                         | `alloc`            |
 | `deque!`         | a `VecDeque<T>`                    | `alloc`            |
@@ -603,7 +600,9 @@ assert!(empty.is_empty());
 # }
 ```
 
-A macro panics if its content does not fit the limits of the type it builds.
+A macro panics if its content does not fit the limits of the type it builds
+(`tiny_ascii!`, `small_ascii!`, `medium_ascii!` and `confined_ascii!` validate
+both character-set membership and confinement length bounds at compile time).
 
 ### Byte strings
 
@@ -645,10 +644,11 @@ intermediate allocation; an output consumer such as `format!` may allocate.
 
 ### Bounded streaming I/O
 
-With `std`, `Confined<Vec<u8, A>, MIN, MAX>` and `Confined<String, MIN, MAX>`
-can read a stream to EOF via `try_from_read` (and `try_from_read_in`) while
-enforcing `MIN..=MAX` on the resulting content length (`Vec::try_reserve` and
-the allocator may allocate spare capacity beyond `MAX`, so `MAX` is not a hard
+With `std`, `Confined<Vec<u8, A>, MIN, MAX>`, `Confined<String, MIN, MAX>` and
+`Confined<AsciiString<C, Rest>, MIN, MAX>` can read a stream to EOF via
+`try_from_read` (and `try_from_read_in` on byte vectors) while enforcing
+`MIN..=MAX` on the resulting content length (`Vec::try_reserve` and the
+allocator may allocate spare capacity beyond `MAX`, so `MAX` is not a hard
 memory-allocation ceiling):
 
 ```rust
@@ -679,52 +679,48 @@ protected; to build a confined deque from seekable writes, use
 shared handles, OS descriptors and split socket halves can perform uncounted
 I/O (see [SECURITY.md](./SECURITY.md)).
 
-### ASCII strings
+### ASCII and restricted character-set strings
 
-With the `ascii` feature:
+`amplify_ascii` is re-exported unconditionally (`confined::ascii` and at crate
+root), providing `AsciiCharset`, `AsciiChar` (`0x00..=0x7F`), `AsciiPrintable`
+(`0x20..=0x7E`), 23 restricted ASCII subset enums (`Alpha*`, `Dec*`, `Hex*`,
+`AlphaNum*`), `AsciiStr<'a, C, Rest>`, and compile-time `astr!` even in
+allocator-free `#![no_std]` code.
+
+With `alloc`, `Confined<AsciiString<C, Rest>, MIN, MAX>` (`TinyAscii`,
+`SmallAscii`, `MediumAscii`, `LargeAscii`, `ConfinedAscii`, `NonEmptyAscii`),
+`ConfinedAsciiError`, and `tiny_ascii!` / `small_ascii!` / `medium_ascii!` /
+`confined_ascii!` unify unrestricted and character-set restricted bounded ASCII
+strings:
 
 ```rust
-# #[cfg(feature = "ascii")]
+# #[cfg(feature = "alloc")]
 # {
-use confined::ascii::AsciiString;
-use confined::{AsciiError, Confined, Error};
+use confined::{
+    confined_ascii, tiny_ascii, AlphaNumUnderscore, AlphaUnderscore, AsciiString, Confined,
+    ConfinedAsciiError, Error, HexLower, NonEmptyAscii, TinyAscii,
+};
 
 type Ticker = Confined<AsciiString, 1, 8>;
 
-let ticker: Ticker = "BTC".parse() ?;
+let ticker: Ticker = "BTC".parse().unwrap();
 assert_eq!(ticker.len(), 3);
 assert!(Ticker::try_from(AsciiString::new()).is_err()); // too short
 
-// A string slice can fail in two ways.
-assert!(matches!("₿".parse::<Ticker>(), Err(AsciiError::Ascii(_))));
+// A string slice can fail due to confinement or character-set invariants.
+assert!(matches!("₿".parse::<Ticker>(), Err(ConfinedAsciiError::Ascii(_))));
 assert_eq!(
     "BITCOIN-USD".parse::<Ticker>(),
-    Err(AsciiError::Confinement(Error::Oversize { len: 11, max_len: 8 }))
+    Err(ConfinedAsciiError::Confinement(Error::Oversize { len: 11, max_len: 8 }))
 );
 
-# }
-Ok::<(), Box<dyn std::error::Error> > (())
-```
+let hex: TinyAscii<HexLower> = tiny_ascii!("deadbeef", HexLower);
+assert_eq!(hex.as_str(), "deadbeef");
 
-### Restricted character-set strings (`RString`)
-
-The `charset` module defines `RestrictedCharSet`, `CharsetError`, and 21
-core-compatible ASCII character-set enums (`Alpha`, `AlphaCaps`, `AlphaSmall`,
-`AlphaNum`, `Dec`, `HexDecCaps`, `HexDecSmall`, and their `*Dot`, `*Dash`, and
-`*Lodash` variants). With the `ascii` feature, `AsciiSym`, `AsciiPrintable`,
-`RString<C1, C, MIN, MAX>`, `InvalidRString`, `*RString` aliases, and `rstr!`
-enforce both length bounds and leading/subsequent character-set invariants:
-
-```rust
-# #[cfg(feature = "ascii")]
-# {
-use confined::{rstr, AlphaCaps, AlphaNumLodash, InvalidRString, RString};
-
-type Ident = RString<AlphaCaps, AlphaNumLodash, 1, 16>;
-
-let id: Ident = rstr!("Asset_01");
+type Ident = NonEmptyAscii<16, AlphaUnderscore, AlphaNumUnderscore>;
+let id: Ident = confined_ascii!("Asset_01", AlphaUnderscore, AlphaNumUnderscore);
 assert_eq!(id.as_str(), "Asset_01");
-assert!(matches!("1bad".parse::<Ident>(), Err(InvalidRString::DisallowedFirst(_, '1'))));
+assert!(matches!("1bad".parse::<Ident>(), Err(ConfinedAsciiError::Ascii(_))));
 # }
 ```
 
@@ -744,8 +740,8 @@ pub enum Error {
 ```
 
 `Error` is `Copy` and implements `Display` and `core::error::Error`, even in
-`no_std`. `AsciiError` also implements `core::error::Error` whenever the
-`ascii` feature is enabled; neither error implementation requires `std`.
+`no_std`. `ConfinedAsciiError` also implements `core::error::Error` whenever
+`alloc` is enabled; neither error implementation requires `std`.
 
 ### Serde
 
@@ -757,8 +753,7 @@ custom error carrying the matching [`Error`](#errors), but construction may
 already have allocated or processed untrusted data. Configure resource limits
 in the deserializer; this is not a bounded streaming parser.
 
-`serde` alone does not enable `alloc`. ASCII serialization requires the
-separate, std-only `ascii-serde` feature, not just `ascii` + `serde`.
+`serde` alone does not enable `alloc`.
 
 ## Supported collections
 
@@ -776,7 +771,7 @@ require entry support. Sets use `CollectionSet` where available.
 | `Vec<T, A>`                                                     | `alloc`     | `as_slice`, `into_vec`, `iter`, `remove`, `pop`¹; `from_array`, `try_from_slice`, `from_slice_checked` with `Global`           |
 | `Vec<u8, A>`                                                    | `alloc`     | `std::io::Write`, `try_from_read_in`, `try_from_read` (`std`); `LowerHex`, `UpperHex` (`hex`); `FromHex` (`hex`, `A: Default`) |
 | `String`                                                        | `alloc`     | `TryFrom<&str>`, `FromStr`, `try_from_read` (`std`), `remove`, `pop`¹                                                          |
-| `AsciiString`                                                   | `ascii`     | `TryFrom<&str>`, `FromStr`, `remove`, `pop`¹                                                                                   |
+| `AsciiString<C, Rest>`                                          | `alloc`     | `try_from_str`, `try_from_bytes`, `try_from_ascii_str`, `try_from_read` (`std`), `TryFrom<&str>`, `FromStr`, `into_ascii`, `first`, `set_first`, `last_ascii`, `try_push`, `try_push_str`, `try_insert`, `try_remove`, `try_pop`, `pop_ascii`¹; plus `last`, `set_last`, `set`, `insert`, `remove`, `pop`¹ when `Rest = C` |
 | `VecDeque<T>`                                                   | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹, `drain`¹, `truncate`¹                                          |
 | `LinkedList<T>`                                                 | `alloc`     | `push_front`, `push_back`, `remove`, `pop_front`¹, `pop_back`¹                                                                 |
 | `BinaryHeap<T>`                                                 | `alloc`     | `pop`¹; generic `push` / `extend` with `T: Ord`                                                                                |
@@ -916,14 +911,7 @@ additional bounds (for example `CollectionMap`, `Index` or `Clone`):
 
 ## Status and known limitations
 
-- **ASCII serialization needs `std`.** `ascii` + `serde` is supported without
-  `std`, but ASCII serialization explicitly requires `ascii-serde` because
-  ASCII 1.1's serde code imports `std` unconditionally.
-- **ASCII requires pointer atomics.** ASCII 1.1 imports `alloc::sync::Arc`
-  unconditionally, so its optional integration cannot build on Cortex-M0 (`thumbv6m-none-eabi`).
-  Core, heapless, and the other allocating integrations
-  work there; ASCII is checked on Cortex-M4 (`thumbv7em-none-eabi`).
-- **Not all allocation is fallible.** Trees, linked lists and ASCII strings
+- **Not all allocation is fallible.** Trees and linked lists
   lack upstream fallible reservation and can abort on OOM. `Clone`, `From`,
   `Default` and explicit infallible constructors retain underlying behavior.
   Fixed-capacity convenience construction can panic when capacity is too small.
@@ -950,7 +938,7 @@ src/                  wrapper, traits, aliases, macros and collection integratio
 tests/                one file per collection and per concern (shared API, traits,
                       aliases, macros, custom collections, panic safety, capacity,
                       out of memory), plus allocator and confinement regressions
-io/                   companion confined_io std streaming I/O crate
+io/                   companion confined_io no_std and std streaming I/O crate
                       (ConfinedReader, ConfinedWriter, ConfinedIo)
 examples/cortex_m.rs  allocator-free Cortex-M startup/link smoke example
 .github/workflows/    build and validation workflows

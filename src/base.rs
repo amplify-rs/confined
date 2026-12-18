@@ -35,10 +35,11 @@ use super::Error;
 pub struct Confined<C, const MIN_LEN: usize, const MAX_LEN: usize>(pub(crate) C);
 
 #[cfg(feature = "serde")]
+#[allow(private_bounds)]
 impl<'de, C, const MIN_LEN: usize, const MAX_LEN: usize> serde::Deserialize<'de>
     for Confined<C, MIN_LEN, MAX_LEN>
 where
-    C: ItemLen + serde::Deserialize<'de>,
+    C: sealed::Confinement + serde::Deserialize<'de>,
 {
     /// Deserializes the collection and checks that it fits the confinement.
     /// The data which violate the confinement bounds are rejected with a
@@ -146,6 +147,118 @@ pub trait ItemLen: CollectionBase + Sized {
     /// return an error if another entry cannot fit.
     fn prepare_entry(&mut self) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+pub(crate) mod sealed {
+    #[cfg(feature = "alloc")]
+    use amplify_ascii::{AsciiCharset, AsciiString};
+    use collections::{Collection, CollectionBase, CollectionCapacity};
+
+    use super::ItemLen;
+
+    pub(crate) trait Confinement: Sized {
+        fn confined_len(&self) -> usize;
+        fn clear(&mut self);
+    }
+
+    impl<C: ItemLen> Confinement for C {
+        #[inline]
+        fn confined_len(&self) -> usize {
+            ItemLen::confined_len(self)
+        }
+
+        #[inline]
+        fn clear(&mut self) {
+            CollectionBase::clear(self);
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<C: AsciiCharset, Rest: AsciiCharset> Confinement for AsciiString<C, Rest> {
+        #[inline]
+        fn confined_len(&self) -> usize {
+            self.len()
+        }
+
+        #[inline]
+        fn clear(&mut self) {
+            self.clear();
+        }
+    }
+
+    pub(crate) trait ConfinementGrow<Elem>: Confinement {
+        const MAX_ELEM_LEN: usize;
+
+        fn elem_growth(&self, elem: &Elem) -> usize;
+        fn try_push_elem(&mut self, elem: Elem) -> Result<(), Elem>;
+    }
+
+    impl<C: ItemLen> ConfinementGrow<C::Item> for C {
+        const MAX_ELEM_LEN: usize = C::MAX_ITEM_LEN;
+
+        #[inline]
+        fn elem_growth(&self, elem: &C::Item) -> usize {
+            ItemLen::item_growth(self, elem)
+        }
+
+        #[inline]
+        fn try_push_elem(&mut self, elem: C::Item) -> Result<(), C::Item> {
+            ItemLen::try_push(self, elem)
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<C: AsciiCharset> ConfinementGrow<C> for AsciiString<C, C> {
+        const MAX_ELEM_LEN: usize = 1;
+
+        #[inline]
+        fn elem_growth(&self, _elem: &C) -> usize {
+            1
+        }
+
+        #[inline]
+        fn try_push_elem(&mut self, elem: C) -> Result<(), C> {
+            CollectionCapacity::try_push(self, elem)
+        }
+    }
+
+    pub(crate) trait ConfinementReserve: Confinement {
+        fn try_reserve_additional(&mut self, additional: usize) -> Result<(), ()>;
+    }
+
+    impl<C: ItemLen + CollectionCapacity> ConfinementReserve for C {
+        #[inline]
+        fn try_reserve_additional(&mut self, additional: usize) -> Result<(), ()> {
+            CollectionCapacity::try_reserve(self, additional).map_err(|_| ())
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<C: AsciiCharset, Rest: AsciiCharset> ConfinementReserve for AsciiString<C, Rest> {
+        #[inline]
+        fn try_reserve_additional(&mut self, additional: usize) -> Result<(), ()> {
+            self.try_reserve(additional).map_err(|_| ())
+        }
+    }
+
+    pub(crate) trait ConfinementWithCapacity: Confinement + Default {
+        fn with_capacity(capacity: usize) -> Self;
+    }
+
+    impl<C: Collection + ItemLen> ConfinementWithCapacity for C {
+        #[inline]
+        fn with_capacity(capacity: usize) -> Self {
+            Collection::with_capacity(capacity)
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<C: AsciiCharset, Rest: AsciiCharset> ConfinementWithCapacity for AsciiString<C, Rest> {
+        #[inline]
+        fn with_capacity(capacity: usize) -> Self {
+            AsciiString::with_capacity(capacity)
+        }
     }
 }
 
@@ -373,9 +486,10 @@ where
     }
 }
 
+#[allow(private_bounds)]
 impl<C, const MIN_LEN: usize, const MAX_LEN: usize> Confined<C, MIN_LEN, MAX_LEN>
 where
-    C: ItemLen,
+    C: sealed::Confinement,
 {
     pub(crate) fn does_fit_confinement(col: &C) -> Result<(), Error> {
         Self::check_len(col.confined_len())
@@ -532,9 +646,13 @@ where
     /// left, which may happen before the string reaches the maximal length.
     /// [`Error::Oversize`] reports the length of the collection before the
     /// call.
-    pub fn push(&mut self, elem: C::Item) -> Result<(), Error> {
+    #[allow(private_bounds)]
+    pub fn push<Elem>(&mut self, elem: Elem) -> Result<(), Error>
+    where
+        C: sealed::ConfinementGrow<Elem>,
+    {
         let len = self.len();
-        let growth = self.0.item_growth(&elem);
+        let growth = self.0.elem_growth(&elem);
         if len > MAX_LEN || growth > MAX_LEN - len {
             return Err(Error::Oversize {
                 len,
@@ -542,16 +660,17 @@ where
             });
         }
         self.0
-            .try_push(elem)
+            .try_push_elem(elem)
             .map_err(|_| Error::CapacityExceeded { len })
     }
 
     /// Fallibly reserves room for additional native collection units.
     ///
     /// For strings the units are bytes; for other collections they are items.
+    #[allow(private_bounds)]
     pub fn try_reserve(&mut self, additional: usize) -> Result<(), Error>
     where
-        C: collections::CollectionCapacity,
+        C: sealed::ConfinementReserve,
     {
         let len = self.len();
         if len > MAX_LEN || additional > MAX_LEN - len {
@@ -560,7 +679,8 @@ where
                 max_len: MAX_LEN,
             });
         }
-        collections::CollectionCapacity::try_reserve(&mut self.0, additional)
+        self.0
+            .try_reserve_additional(additional)
             .map_err(|_| Error::CapacityExceeded { len })
     }
 
@@ -571,7 +691,11 @@ where
     /// The elements are added one by one with [`Self::push`]. The method stops
     /// at the first element which doesn't fit; the elements before it remain
     /// in the collection.
-    pub fn extend<T: IntoIterator<Item = C::Item>>(&mut self, iter: T) -> Result<(), Error> {
+    #[allow(private_bounds)]
+    pub fn extend<T: IntoIterator>(&mut self, iter: T) -> Result<(), Error>
+    where
+        C: sealed::ConfinementGrow<T::Item>,
+    {
         for elem in iter {
             self.push(elem)?;
         }
@@ -613,17 +737,21 @@ where
         Self::does_fit_confinement(self).expect("confinement broken");
     }
 
-    fn collect_checked(mut col: C, iter: impl IntoIterator<Item = C::Item>) -> Result<Self, Error> {
+    fn collect_checked<I>(mut col: C, iter: I) -> Result<Self, Error>
+    where
+        I: IntoIterator,
+        C: sealed::ConfinementGrow<I::Item>,
+    {
         for item in iter {
             let len = col.confined_len();
-            let growth = col.item_growth(&item);
+            let growth = col.elem_growth(&item);
             if len > MAX_LEN || growth > MAX_LEN - len {
                 return Err(Error::Oversize {
                     len: len.saturating_add(growth),
                     max_len: MAX_LEN,
                 });
             }
-            col.try_push(item)
+            col.try_push_elem(item)
                 .map_err(|_| Error::CapacityExceeded { len })?;
         }
         Self::try_from(col)
@@ -678,9 +806,10 @@ where
     }
 }
 
+#[allow(private_bounds)]
 impl<C, const MIN_LEN: usize, const MAX_LEN: usize> Confined<C, MIN_LEN, MAX_LEN>
 where
-    C: Default + ItemLen,
+    C: Default + sealed::Confinement,
 {
     /// Tries to construct a confinement with a collection of elements taken
     /// from an iterator. Fails if the number of items in the collection
@@ -689,7 +818,11 @@ where
     /// The iterator is not read past the item with which the collection
     /// exceeds the upper bound, and [`Error::Oversize`] reports the length of
     /// the collection at that moment.
-    pub fn try_from_iter<I: IntoIterator<Item = C::Item>>(iter: I) -> Result<Self, Error> {
+    #[allow(private_bounds)]
+    pub fn try_from_iter<I: IntoIterator>(iter: I) -> Result<Self, Error>
+    where
+        C: sealed::ConfinementGrow<I::Item>,
+    {
         Self::collect_checked(C::default(), iter)
     }
 
@@ -700,7 +833,11 @@ where
     ///
     /// Panics if the number of items in the collection exceeds one of the
     /// confinement bounds.
-    pub fn from_iter_checked<I: IntoIterator<Item = C::Item>>(iter: I) -> Self {
+    #[allow(private_bounds)]
+    pub fn from_iter_checked<I: IntoIterator>(iter: I) -> Self
+    where
+        C: sealed::ConfinementGrow<I::Item>,
+    {
         Self::try_from_iter(iter).expect("collection size mismatch, use try_from_iter instead")
     }
 }

@@ -372,6 +372,8 @@ fn errors_implement_core_error_without_std() {
     fn assert_error<T: core::error::Error>() {}
 
     assert_error::<Error>();
-    #[cfg(feature = "ascii")]
     assert_error::<confined::AsciiError>();
+    assert_error::<confined::InvalidAsciiChar>();
+    assert_error::<confined::ConfinedAsciiError>();
+    assert_error::<confined::FromAsciiError<String>>();
 }

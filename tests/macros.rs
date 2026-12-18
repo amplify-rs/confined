@@ -37,6 +37,22 @@ fn alloc_macros_are_hygienic_without_prelude() {
     ::core::assert_eq!(s2.len_u16(), 4);
     ::core::assert_eq!(s3.len(), 5);
 
+    let empty_a = ::confined::tiny_ascii!();
+    let a1 = ::confined::tiny_ascii!("alpha");
+    let a2 = ::confined::small_ascii!("deadbeef", ::confined::HexLower);
+    let a3 = ::confined::medium_ascii!(
+        "my_field_1",
+        ::confined::AlphaUnderscore,
+        ::confined::AlphaNumUnderscore,
+    );
+    let a4: ::confined::NonEmptyAscii<16, ::confined::HexLower> =
+        ::confined::confined_ascii!("cafe", ::confined::HexLower);
+    ::core::assert_eq!(empty_a.len_u8(), 0);
+    ::core::assert_eq!(a1.len_u8(), 5);
+    ::core::assert_eq!(a2.len_u16(), 8);
+    ::core::assert_eq!(a3.len(), 10);
+    ::core::assert_eq!(a4.len_u8(), 4);
+
     let b0 = ::confined::tiny_blob!();
     let b1 = ::confined::tiny_blob![1u8, 2u8];
     let b2 = ::confined::small_blob![3u8; 4];

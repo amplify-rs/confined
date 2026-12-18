@@ -190,10 +190,9 @@ mod definitions {
         assert_alias!(NonEmptyOrdMap<u16, char, 8> = Confined<BTreeMap<u16, char>, 1, 8>);
     }
 
-    #[cfg(feature = "ascii")]
     #[test]
     fn ascii_aliases() {
-        use confined::ascii::AsciiString;
+        use confined::ascii::{AlphaNumUnderscore, AlphaUnderscore, AsciiString, HexLower};
         use confined::{
             ConfinedAscii, LargeAscii, MediumAscii, NonEmptyAscii, SmallAscii, TinyAscii,
         };
@@ -207,6 +206,20 @@ mod definitions {
         assert_alias!(ConfinedAscii<2, 8> = Confined<AsciiString, 2, 8>);
         assert_alias!(NonEmptyAscii = Confined<AsciiString, 1, U64MAX>);
         assert_alias!(NonEmptyAscii<8> = Confined<AsciiString, 1, 8>);
+
+        assert_alias!(TinyAscii<HexLower> = Confined<AsciiString<HexLower>, 0, 255>);
+        assert_alias!(
+            SmallAscii<AlphaUnderscore, AlphaNumUnderscore> =
+                Confined<AsciiString<AlphaUnderscore, AlphaNumUnderscore>, 0, 65_535>
+        );
+        assert_alias!(
+            ConfinedAscii<1, 32, AlphaUnderscore, AlphaNumUnderscore> =
+                Confined<AsciiString<AlphaUnderscore, AlphaNumUnderscore>, 1, 32>
+        );
+        assert_alias!(
+            NonEmptyAscii<100, AlphaUnderscore, AlphaNumUnderscore> =
+                Confined<AsciiString<AlphaUnderscore, AlphaNumUnderscore>, 1, 100>
+        );
     }
 
     #[cfg(feature = "std")]
@@ -553,16 +566,15 @@ mod lower_bounds {
         assert_eq!(map.remove(&7), Err(Error::Undersize { len: 1, min_len: 1 }));
     }
 
-    #[cfg(feature = "ascii")]
     #[test]
     fn ascii_string_can_not_be_empty() {
         use confined::ascii::AsciiString;
-        use confined::{AsciiError, NonEmptyAscii};
+        use confined::{ConfinedAsciiError, NonEmptyAscii};
 
         assert_eq!(NonEmptyAscii::<8>::try_from(AsciiString::new()), Err(EMPTY));
         assert_eq!(
             "".parse::<NonEmptyAscii<8>>(),
-            Err(AsciiError::Confinement(EMPTY))
+            Err(ConfinedAsciiError::Confinement(EMPTY))
         );
     }
 

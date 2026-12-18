@@ -37,10 +37,10 @@ mod btree;
 mod hashed;
 #[cfg(feature = "hashbrown")]
 mod hashbrown;
-#[cfg(all(feature = "ascii", feature = "alloc"))]
+#[cfg(feature = "alloc")]
 mod ascii;
 #[cfg(all(feature = "indexmap", feature = "alloc"))]
 mod indexed;
 
-#[cfg(all(feature = "ascii", feature = "alloc"))]
-pub use self::ascii::AsciiError;
+#[cfg(feature = "alloc")]
+pub use self::ascii::ConfinedAsciiError;

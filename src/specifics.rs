@@ -22,14 +22,15 @@
 use core::ops::{Index, IndexMut};
 
 use amplify_num::u24;
-use collections::{Collection, CollectionAlloc, CollectionBase, CollectionCapacity, CollectionMap};
+use collections::{CollectionAlloc, CollectionMap};
 
-use super::base::retain_unwind_safe;
+use super::base::{retain_unwind_safe, sealed};
 use super::{Confined, Error, ItemLen, U8MAX, U16MAX, U24MAX, U32MAX, ZERO};
 
+#[allow(private_bounds)]
 impl<C, const MAX_LEN: usize> Confined<C, ZERO, MAX_LEN>
 where
-    C: ItemLen,
+    C: sealed::Confinement,
 {
     /// Removes all elements from the confined collection.
     ///
@@ -53,13 +54,14 @@ where
     /// assert!(vec.is_empty());
     /// ```
     pub fn clear(&mut self) {
-        CollectionBase::clear(&mut self.0)
+        sealed::Confinement::clear(&mut self.0)
     }
 }
 
+#[allow(private_bounds)]
 impl<C, const MAX_LEN: usize> Confined<C, ZERO, MAX_LEN>
 where
-    C: ItemLen + Default,
+    C: sealed::Confinement + Default,
 {
     /// Constructs a new confinement containing no elements.
     ///
@@ -85,9 +87,10 @@ where
     }
 }
 
+#[allow(private_bounds)]
 impl<C, const MAX_LEN: usize> Confined<C, ZERO, MAX_LEN>
 where
-    C: Collection + ItemLen,
+    C: sealed::ConfinementWithCapacity,
 {
     /// Constructs a new confinement containing no elements, but with a
     /// pre-allocated storage for the `capacity` of elements.
@@ -105,13 +108,15 @@ where
     }
 
     /// Fallibly constructs an empty confinement with reserved capacity.
+    #[allow(private_bounds)]
     pub fn try_with_capacity(capacity: usize) -> Result<Self, Error>
     where
-        C: CollectionCapacity,
+        C: sealed::ConfinementReserve,
     {
         let mut collection = C::default();
         let capacity = capacity.min(MAX_LEN);
-        CollectionCapacity::try_reserve(&mut collection, capacity)
+        collection
+            .try_reserve_additional(capacity)
             .map_err(|_| Error::CapacityExceeded { len: 0 })?;
         Self::try_from(collection)
     }
@@ -136,30 +141,34 @@ where
 
     /// Fallibly constructs an empty confinement with reserved capacity and the
     /// supplied allocator.
+    #[allow(private_bounds)]
     pub fn try_with_capacity_in(capacity: usize, allocator: C::Allocator) -> Result<Self, Error>
     where
-        C: CollectionCapacity,
+        C: sealed::ConfinementReserve,
     {
         let mut collection = C::new_in(allocator);
         let capacity = capacity.min(MAX_LEN);
-        CollectionCapacity::try_reserve(&mut collection, capacity)
+        collection
+            .try_reserve_additional(capacity)
             .map_err(|_| Error::CapacityExceeded { len: 0 })?;
         Self::try_from(collection)
     }
 }
 
+#[allow(private_bounds)]
 impl<C, const MAX_LEN: usize> Default for Confined<C, ZERO, MAX_LEN>
 where
-    C: ItemLen + Default,
+    C: sealed::Confinement + Default,
 {
     fn default() -> Self {
         Self::from_checked(C::default())
     }
 }
 
+#[allow(private_bounds)]
 impl<C, const MIN_LEN: usize, const MAX_LEN: usize> Confined<C, MIN_LEN, MAX_LEN>
 where
-    C: Default + ItemLen,
+    C: Default + sealed::Confinement,
 {
     /// Constructs a confinement containing a single element.
     ///
@@ -224,7 +233,11 @@ where
     /// collection which has no storage, or a collection which fails to
     /// allocate it. The collections without a fallible allocation, such as
     /// trees and linked lists, abort the process in the latter case.
-    pub fn with(elem: C::Item) -> Self {
+    #[allow(private_bounds)]
+    pub fn with<Elem>(elem: Elem) -> Self
+    where
+        C: sealed::ConfinementGrow<Elem>,
+    {
         const {
             assert!(
                 MIN_LEN <= 1 && 1 <= MAX_LEN,
@@ -233,15 +246,12 @@ where
         };
         const {
             assert!(
-                C::MAX_ITEM_LEN <= MAX_LEN,
+                <C as sealed::ConfinementGrow<Elem>>::MAX_ELEM_LEN <= MAX_LEN,
                 "the upper bound of the confinement is less than the largest size of a single item"
             )
         };
         let mut c = C::default();
-        assert!(
-            ItemLen::try_push(&mut c, elem).is_ok(),
-            "collection has no capacity"
-        );
+        assert!(c.try_push_elem(elem).is_ok(), "collection has no capacity");
         Self::from_checked(c)
     }
 }
@@ -420,7 +430,10 @@ where
     }
 }
 
-impl<C: ItemLen, const MIN_LEN: usize, const MAX_LEN: usize> Confined<C, MIN_LEN, MAX_LEN> {
+#[allow(private_bounds)]
+impl<C: sealed::Confinement, const MIN_LEN: usize, const MAX_LEN: usize>
+    Confined<C, MIN_LEN, MAX_LEN>
+{
     /// Returns the number of elements in the confined collection as `u8`. The
     /// maximum length must not exceed `u8::MAX`. This is checked by `cargo
     /// build` and `cargo test`, but not by `cargo check`.
@@ -633,6 +646,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use collections::CollectionBase;
+
     use super::*;
 
     /// A collection which only reports a length. It reaches the limits of

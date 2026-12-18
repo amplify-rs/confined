@@ -19,39 +19,99 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
-//! Checked methods of the confined `AsciiString` and the error of its
-//! construction (`src/imp/ascii.rs`).
-//!
-//! Each module covers one item, and each test covers one case of it:
-//!
-//! - `error`: `AsciiError`;
-//! - construction: `try_from_str`, `from_str`, `try_from_string`,
-//!   `try_from_iter`, `with`;
-//! - growth: `push`, `extend`;
-//! - removal: `pop`, `remove`, `clear`;
-//! - reading: `first_last`, `display`.
-//!
-//! A string slice is checked in two steps: its length in bytes first, and its
-//! characters after that. The error tells which of the steps has failed.
+//! Checked methods of confined `AsciiString<C, Rest>`, character sets, `astr!`,
+//! `*_ascii!` macros, and `ConfinedAsciiError`.
 
-#![cfg(feature = "ascii")]
+#![cfg_attr(not(feature = "std"), no_std)]
 
-use confined::ascii::{AsAsciiStr, AsAsciiStrError, AsciiChar, AsciiString};
-use confined::{AsciiError, Confined, Error};
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
+use confined::{
+    Alpha, AlphaDash, AlphaDot, AlphaLower, AlphaLowerDash, AlphaLowerDot, AlphaLowerNum,
+    AlphaLowerUnderscore, AlphaNum, AlphaNumDash, AlphaNumDot, AlphaNumUnderscore, AlphaUnderscore,
+    AlphaUpper, AlphaUpperDash, AlphaUpperDot, AlphaUpperNum, AlphaUpperUnderscore, AsciiChar,
+    AsciiCharset, AsciiPrintable, AsciiStr, Dec, DecDot, Hex, HexLower, HexUpper, InvalidAsciiChar,
+    astr,
+};
+#[cfg(feature = "alloc")]
+use confined::{AsciiError, AsciiString, Confined, ConfinedAsciiError, Error};
+
+#[test]
+fn no_alloc_charsets_and_astr() {
+    macro_rules! check_charset {
+        ($($ty:ty => $expected_default:literal),+ $(,)?) => {{
+            $(
+                let def = <$ty>::default();
+                let byte = u8::from(def);
+                assert_eq!(byte, $expected_default);
+                assert_eq!(char::from(def), byte as char);
+                assert_eq!(<$ty>::try_from(byte), Ok(def));
+                assert!(<$ty as AsciiCharset>::contains(byte));
+                assert_eq!(
+                    <$ty>::try_from(0xFFu8),
+                    Err(InvalidAsciiChar::NonAsciiByte(0xFF))
+                );
+            )+
+        }};
+    }
+
+    check_charset!(
+        AsciiChar => b'A',
+        AsciiPrintable => b'A',
+        Dec => b'0',
+        DecDot => b'0',
+        Hex => b'0',
+        HexUpper => b'0',
+        HexLower => b'0',
+        Alpha => b'A',
+        AlphaDot => b'A',
+        AlphaDash => b'A',
+        AlphaUnderscore => b'A',
+        AlphaUpper => b'A',
+        AlphaUpperDot => b'A',
+        AlphaUpperDash => b'A',
+        AlphaUpperUnderscore => b'A',
+        AlphaLower => b'a',
+        AlphaLowerDot => b'a',
+        AlphaLowerDash => b'a',
+        AlphaLowerUnderscore => b'a',
+        AlphaNum => b'A',
+        AlphaUpperNum => b'A',
+        AlphaLowerNum => b'a',
+        AlphaNumDot => b'A',
+        AlphaNumDash => b'A',
+        AlphaNumUnderscore => b'A',
+    );
+
+    const HOST: AsciiStr<'static> = astr!("localhost");
+    const HEX_CONST: AsciiStr<'static, HexLower> = astr!("deadbeef", HexLower);
+    const IDENT_CONST: AsciiStr<'static, AlphaUnderscore, AlphaNumUnderscore> =
+        astr!("my_field_1", AlphaUnderscore, AlphaNumUnderscore);
+
+    assert_eq!(HOST, "localhost");
+    assert_eq!(HEX_CONST, "deadbeef");
+    assert_eq!(IDENT_CONST, "my_field_1");
+}
+
+#[cfg(feature = "alloc")]
 type Ascii<const MIN: usize, const MAX: usize> = Confined<AsciiString, MIN, MAX>;
 
+#[cfg(feature = "alloc")]
 fn ascii_of<const MIN: usize, const MAX: usize>(text: &str) -> Ascii<MIN, MAX> {
     text.parse().unwrap()
 }
 
-/// The error which the `ascii` crate reports for the text, with the position
-/// of its first byte which is not ASCII.
-fn not_ascii(text: &str) -> AsAsciiStrError {
-    text.as_ascii_str().unwrap_err()
+#[cfg(feature = "alloc")]
+fn not_ascii(text: &str) -> AsciiError {
+    AsciiStr::<AsciiChar>::try_from_str(text).unwrap_err()
 }
 
+#[cfg(feature = "alloc")]
 mod error {
+    use alloc::format;
+    use alloc::string::ToString;
+
     use super::*;
 
     const CONFINEMENT: Error = Error::Oversize { len: 4, max_len: 3 };
@@ -59,13 +119,16 @@ mod error {
     #[test]
     fn character_error_is_displayed_as_its_source() {
         let source = not_ascii("añ");
-        assert_eq!(AsciiError::Ascii(source).to_string(), source.to_string());
+        assert_eq!(
+            ConfinedAsciiError::Ascii(source).to_string(),
+            source.to_string()
+        );
     }
 
     #[test]
     fn confinement_error_is_displayed_as_its_source() {
         assert_eq!(
-            AsciiError::Confinement(CONFINEMENT).to_string(),
+            ConfinedAsciiError::Confinement(CONFINEMENT).to_string(),
             CONFINEMENT.to_string()
         );
     }
@@ -73,50 +136,54 @@ mod error {
     #[test]
     fn character_error_is_converted_from_its_source() {
         let source = not_ascii("añ");
-        assert_eq!(AsciiError::from(source), AsciiError::Ascii(source));
+        assert_eq!(
+            ConfinedAsciiError::from(source),
+            ConfinedAsciiError::Ascii(source)
+        );
     }
 
     #[test]
     fn confinement_error_is_converted_from_its_source() {
         assert_eq!(
-            AsciiError::from(CONFINEMENT),
-            AsciiError::Confinement(CONFINEMENT)
+            ConfinedAsciiError::from(CONFINEMENT),
+            ConfinedAsciiError::Confinement(CONFINEMENT)
         );
     }
 
     #[test]
-    fn error_is_an_error_without_a_source() {
-        let error: &dyn core::error::Error = &AsciiError::Confinement(CONFINEMENT);
-        assert!(error.source().is_none());
-        let error: &dyn core::error::Error = &AsciiError::Ascii(not_ascii("ñ"));
-        assert!(error.source().is_none());
+    fn error_exposes_its_underlying_source() {
+        let error: &dyn core::error::Error = &ConfinedAsciiError::Confinement(CONFINEMENT);
+        assert!(error.source().is_some());
+        let error: &dyn core::error::Error = &ConfinedAsciiError::Ascii(not_ascii("ñ"));
+        assert!(error.source().is_some());
     }
 
     #[test]
     fn errors_are_copied_and_compared_by_value() {
-        let error = AsciiError::Confinement(CONFINEMENT);
+        let error = ConfinedAsciiError::Confinement(CONFINEMENT);
         let copy = error;
         assert_eq!(error, copy);
-        assert_ne!(error, AsciiError::Ascii(not_ascii("ñ")));
+        assert_ne!(error, ConfinedAsciiError::Ascii(not_ascii("ñ")));
         assert_ne!(
-            AsciiError::Ascii(not_ascii("ñ")),
-            AsciiError::Ascii(not_ascii("añ"))
+            ConfinedAsciiError::Ascii(not_ascii("ñ")),
+            ConfinedAsciiError::Ascii(not_ascii("añ"))
         );
     }
 
     #[test]
     fn error_is_printed_for_debugging() {
-        let text = format!("{:?}", AsciiError::Confinement(CONFINEMENT));
+        let text = format!("{:?}", ConfinedAsciiError::Confinement(CONFINEMENT));
         assert_eq!(text, "Confinement(Oversize { len: 4, max_len: 3 })");
     }
 }
 
+#[cfg(feature = "alloc")]
 mod try_from_str {
     use super::*;
 
     fn convert<const MIN: usize, const MAX: usize>(
         text: &str,
-    ) -> Result<Ascii<MIN, MAX>, AsciiError> {
+    ) -> Result<Ascii<MIN, MAX>, ConfinedAsciiError> {
         <Ascii<MIN, MAX> as TryFrom<&str>>::try_from(text)
     }
 
@@ -139,7 +206,7 @@ mod try_from_str {
     fn string_below_the_minimum_is_a_confinement_error() {
         assert_eq!(
             convert::<5, 8>("text"),
-            Err(AsciiError::Confinement(Error::Undersize {
+            Err(ConfinedAsciiError::Confinement(Error::Undersize {
                 len: 4,
                 min_len: 5
             }))
@@ -150,7 +217,7 @@ mod try_from_str {
     fn string_above_the_maximum_is_a_confinement_error() {
         assert_eq!(
             convert::<1, 3>("text"),
-            Err(AsciiError::Confinement(Error::Oversize {
+            Err(ConfinedAsciiError::Confinement(Error::Oversize {
                 len: 4,
                 max_len: 3
             }))
@@ -161,7 +228,7 @@ mod try_from_str {
     fn other_characters_are_a_character_error() {
         assert_eq!(
             convert::<1, 8>("añb"),
-            Err(AsciiError::Ascii(not_ascii("añb")))
+            Err(ConfinedAsciiError::Ascii(not_ascii("añb")))
         );
         assert_eq!(not_ascii("añb").valid_up_to(), 1);
     }
@@ -170,7 +237,7 @@ mod try_from_str {
     fn length_is_checked_before_the_characters() {
         assert_eq!(
             convert::<1, 4>("ñññ"),
-            Err(AsciiError::Confinement(Error::Oversize {
+            Err(ConfinedAsciiError::Confinement(Error::Oversize {
                 len: 6,
                 max_len: 4
             }))
@@ -179,16 +246,17 @@ mod try_from_str {
 
     #[test]
     fn length_of_a_rejected_string_is_counted_in_bytes() {
-        // A single character in two bytes: it exceeds the maximum of one,
-        // and reaches the characters check with the maximum of two.
         assert_eq!(
             convert::<0, 1>("ñ"),
-            Err(AsciiError::Confinement(Error::Oversize {
+            Err(ConfinedAsciiError::Confinement(Error::Oversize {
                 len: 2,
                 max_len: 1
             }))
         );
-        assert_eq!(convert::<2, 2>("ñ"), Err(AsciiError::Ascii(not_ascii("ñ"))));
+        assert_eq!(
+            convert::<2, 2>("ñ"),
+            Err(ConfinedAsciiError::Ascii(not_ascii("ñ")))
+        );
     }
 
     #[test]
@@ -200,7 +268,7 @@ mod try_from_str {
     fn empty_string_is_rejected_by_a_minimum() {
         assert_eq!(
             convert::<1, 4>(""),
-            Err(AsciiError::Confinement(Error::Undersize {
+            Err(ConfinedAsciiError::Confinement(Error::Undersize {
                 len: 0,
                 min_len: 1
             }))
@@ -209,11 +277,12 @@ mod try_from_str {
 
     #[test]
     fn string_slice_is_converted_with_try_into() {
-        let text: Result<Ascii<1, 4>, AsciiError> = "text".try_into();
+        let text: Result<Ascii<1, 4>, ConfinedAsciiError> = "text".try_into();
         assert_eq!(text.unwrap().as_str(), "text");
     }
 }
 
+#[cfg(feature = "alloc")]
 mod from_str {
     use super::*;
 
@@ -227,14 +296,14 @@ mod from_str {
     fn string_out_of_the_bounds_is_not_parsed() {
         assert_eq!(
             "text".parse::<Ascii<5, 8>>(),
-            Err(AsciiError::Confinement(Error::Undersize {
+            Err(ConfinedAsciiError::Confinement(Error::Undersize {
                 len: 4,
                 min_len: 5
             }))
         );
         assert_eq!(
             "text".parse::<Ascii<1, 3>>(),
-            Err(AsciiError::Confinement(Error::Oversize {
+            Err(ConfinedAsciiError::Confinement(Error::Oversize {
                 len: 4,
                 max_len: 3
             }))
@@ -245,16 +314,17 @@ mod from_str {
     fn other_characters_are_not_parsed() {
         assert_eq!(
             "te€t".parse::<Ascii<1, 8>>(),
-            Err(AsciiError::Ascii(not_ascii("te€t")))
+            Err(ConfinedAsciiError::Ascii(not_ascii("te€t")))
         );
     }
 }
 
+#[cfg(feature = "alloc")]
 mod try_from_string {
     use super::*;
 
     fn string(text: &str) -> AsciiString {
-        AsciiString::from_ascii(text).unwrap()
+        AsciiString::try_from_str(text).unwrap()
     }
 
     #[test]
@@ -280,6 +350,7 @@ mod try_from_string {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod try_from_iter {
     use super::*;
 
@@ -306,6 +377,7 @@ mod try_from_iter {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod with {
     use super::*;
 
@@ -317,6 +389,7 @@ mod with {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod push {
     use super::*;
 
@@ -348,6 +421,7 @@ mod push {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod extend {
     use super::*;
 
@@ -369,6 +443,7 @@ mod extend {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod pop {
     use super::*;
 
@@ -396,6 +471,7 @@ mod pop {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod remove {
     use super::*;
 
@@ -471,6 +547,7 @@ mod remove {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod clear {
     use super::*;
 
@@ -482,34 +559,38 @@ mod clear {
     }
 }
 
+#[cfg(feature = "alloc")]
 mod first_last {
     use super::*;
 
     #[test]
     fn ends_of_a_string_are_returned() {
         let text = ascii_of::<1, 4>("abc");
-        assert_eq!(*text.first(), AsciiChar::a);
-        assert_eq!(*text.last(), AsciiChar::c);
+        assert_eq!(text.first(), AsciiChar::a);
+        assert_eq!(text.last(), AsciiChar::c);
     }
 
     #[test]
     fn single_character_is_at_both_ends() {
         let text = ascii_of::<1, 4>("a");
-        assert_eq!(*text.first(), AsciiChar::a);
-        assert_eq!(*text.last(), AsciiChar::a);
+        assert_eq!(text.first(), AsciiChar::a);
+        assert_eq!(text.last(), AsciiChar::a);
     }
 
     #[test]
     fn ends_are_changed_in_place() {
         let mut text = ascii_of::<1, 4>("abc");
-        *text.first_mut() = AsciiChar::x;
-        *text.last_mut() = AsciiChar::z;
+        assert_eq!(text.set_first(AsciiChar::x), AsciiChar::a);
+        assert_eq!(text.set_last(AsciiChar::z), AsciiChar::c);
         assert_eq!(text.as_str(), "xbz");
         assert_eq!(text.len(), 3);
     }
 }
 
+#[cfg(feature = "alloc")]
 mod display {
+    use alloc::string::ToString;
+
     use super::*;
 
     #[test]
@@ -522,5 +603,213 @@ mod display {
         let text = ascii_of::<0, 255>("text");
         assert_eq!(text.len(), 4);
         assert_eq!(text.len_u8(), 4);
+    }
+}
+
+#[cfg(feature = "alloc")]
+mod restricted_subsets {
+    use alloc::string::{String, ToString};
+    use core::borrow::Borrow;
+    use core::str::FromStr;
+
+    use confined::{
+        ConfinedAscii, LargeAscii, MediumAscii, NonEmptyAscii, SmallAscii, TinyAscii, ascii,
+        confined_ascii, medium_ascii, small_ascii, tiny_ascii,
+    };
+
+    use super::*;
+
+    #[test]
+    fn utf8_and_subset_validation() {
+        type Ident = Confined<AsciiString<AlphaUpper, Alpha>, 1, 16>;
+
+        assert_eq!(
+            Ident::from_str("Юникод"),
+            Err(ConfinedAsciiError::Ascii(AsciiError {
+                pos: 0,
+                cause: InvalidAsciiChar::NonAsciiChar('Ю'),
+            }))
+        );
+        assert_eq!(
+            Ident::from_str("Uникод"),
+            Err(ConfinedAsciiError::Ascii(AsciiError {
+                pos: 1,
+                cause: InvalidAsciiChar::NonAsciiChar('н'),
+            }))
+        );
+        assert_eq!(
+            Ident::from_str("1abc"),
+            Err(ConfinedAsciiError::Ascii(AsciiError {
+                pos: 0,
+                cause: InvalidAsciiChar::Disallowed {
+                    ch: AsciiChar::One,
+                    charset: "AlphaUpper",
+                },
+            }))
+        );
+        assert_eq!(
+            Ident::from_str(""),
+            Err(ConfinedAsciiError::Confinement(Error::Undersize {
+                len: 0,
+                min_len: 1,
+            }))
+        );
+    }
+
+    #[test]
+    fn constructors_defaults_conversions_and_mutations() {
+        assert_eq!(
+            Confined::<AsciiString<AlphaUpper, AlphaNumUnderscore>, 0, 8>::default().as_str(),
+            ""
+        );
+        assert_eq!(
+            Confined::<AsciiString<AlphaUpper, DecDot>, 0, 8>::with_capacity(4).as_str(),
+            ""
+        );
+        assert_eq!(
+            Confined::<AsciiString<AlphaUpper, DecDot>, 0, 8>::try_with_capacity(4)
+                .unwrap()
+                .as_str(),
+            ""
+        );
+
+        type Id = Confined<AsciiString<AlphaUpper, AlphaNum>, 1, 8>;
+
+        let from_str_val: Id = "Ab1".parse().unwrap();
+        let from_string = Id::try_from_str("Ab1").unwrap();
+        let from_owned_str: Id = String::from("Ab1").try_into().unwrap();
+        let from_bytes = Id::try_from_bytes(b"Ab1").unwrap();
+        let from_vec: Id = b"Ab1".to_vec().try_into().unwrap();
+        let from_ascii_str = Id::try_from_ascii_str(astr!("Ab1", AlphaUpper, AlphaNum)).unwrap();
+        let from_ascii_string = Id::try_from(ascii!("Ab1", AlphaUpper, AlphaNum)).unwrap();
+        let from_macro: Id = confined_ascii!("Ab1", AlphaUpper, AlphaNum);
+
+        assert_eq!(from_str_val, from_string);
+        assert_eq!(from_str_val, from_owned_str);
+        assert_eq!(from_str_val, from_bytes);
+        assert_eq!(from_str_val, from_vec);
+        assert_eq!(from_str_val, from_ascii_str);
+        assert_eq!(from_str_val, from_ascii_string);
+        assert_eq!(from_str_val, from_macro);
+
+        assert_eq!(from_str_val.len(), 3);
+        assert_eq!(from_str_val.len_u8(), 3);
+        assert_eq!(from_str_val.len_u16(), 3);
+        assert_eq!(u32::from(from_str_val.len_u24()), 3);
+        assert_eq!(from_str_val.len_u32(), 3);
+        assert_eq!(from_str_val.first(), AlphaUpper::A);
+        assert_eq!(from_str_val.last_ascii(), AsciiChar::One);
+        assert_eq!(<Id as AsRef<str>>::as_ref(&from_str_val), "Ab1");
+        assert_eq!(<Id as AsRef<[u8]>>::as_ref(&from_str_val), b"Ab1");
+        assert_eq!(<Id as Borrow<str>>::borrow(&from_str_val), "Ab1");
+        assert_eq!(from_str_val.to_string(), "Ab1");
+
+        let widened: Confined<AsciiString<AlphaUpper, AlphaNum>, 0, 16> =
+            from_str_val.clone().widen();
+        assert_eq!(widened, "Ab1");
+        let into_unrestricted: Confined<AsciiString, 1, 8> = from_str_val.clone().into_ascii();
+        assert_eq!(into_unrestricted, "Ab1");
+        assert_eq!(String::from(from_str_val), "Ab1");
+
+        let mut opt = Confined::<AsciiString<AlphaUpper, AlphaNum>, 0, 4>::new();
+        assert!(opt.try_push('1').is_err());
+        opt.try_push('A').unwrap();
+        opt.try_push('1').unwrap();
+        opt.try_push_str("b2").unwrap();
+        assert_eq!(
+            opt.try_push('3'),
+            Err(ConfinedAsciiError::Confinement(Error::Oversize {
+                len: 4,
+                max_len: 4,
+            }))
+        );
+        // Removing index 0 when index 1 is '1' violates leading `AlphaUpper`
+        assert_eq!(
+            opt.try_remove(0),
+            Err(ConfinedAsciiError::Ascii(AsciiError {
+                pos: 0,
+                cause: InvalidAsciiChar::Disallowed {
+                    ch: AsciiChar::One,
+                    charset: "AlphaUpper",
+                },
+            }))
+        );
+        assert_eq!(opt, "A1b2");
+        assert_eq!(opt.try_remove(1), Ok(AsciiChar::One));
+        assert_eq!(opt.pop_ascii(), Some(AsciiChar::Two));
+        opt.clear();
+        assert!(opt.is_empty());
+
+        let tiny: TinyAscii<AlphaLower> = tiny_ascii!("abc", AlphaLower);
+        let small: SmallAscii<Dec> = small_ascii!("12345", Dec);
+        let medium: MediumAscii<HexUpper> = medium_ascii!("DEADBEEF", HexUpper);
+        let large: LargeAscii<HexLower> = confined_ascii!("cafebabe", HexLower);
+        let custom: ConfinedAscii<1, 32, AlphaUnderscore, AlphaNumUnderscore> =
+            confined_ascii!("_ident_01", AlphaUnderscore, AlphaNumUnderscore);
+        let non_empty: NonEmptyAscii<16, AsciiPrintable> =
+            confined_ascii!("Hello, world!", AsciiPrintable);
+
+        assert_eq!(tiny, "abc");
+        assert_eq!(small, "12345");
+        assert_eq!(medium, "DEADBEEF");
+        assert_eq!(large, "cafebabe");
+        assert_eq!(custom, "_ident_01");
+        assert_eq!(non_empty, "Hello, world!");
+
+        let mut hex = TinyAscii::<HexLower>::from_checked(ascii!("ab", HexLower));
+        assert_eq!(hex.set(1, HexLower::f), Ok(HexLower::b));
+        assert_eq!(
+            hex.set(2, HexLower::Zero),
+            Err(Error::OutOfBoundary { index: 2, len: 2 })
+        );
+        hex.insert(1, HexLower::Zero).unwrap();
+        assert_eq!(hex, "a0f");
+
+        let mut bounded: Confined<AsciiString<AlphaUpper, AlphaNum>, 2, 4> =
+            confined_ascii!("A1b", AlphaUpper, AlphaNum);
+        bounded.try_insert(1, '2').unwrap();
+        assert_eq!(bounded, "A21b");
+        assert_eq!(bounded.try_pop(), Ok(AsciiChar::b));
+        assert_eq!(bounded.try_pop(), Ok(AsciiChar::One));
+        assert_eq!(
+            bounded.try_pop(),
+            Err(Error::Undersize { len: 2, min_len: 2 })
+        );
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn try_from_read_enforces_bounds_and_charset() {
+        use std::io::{Cursor, ErrorKind};
+
+        type Ident = Confined<AsciiString<AlphaUpper, AlphaNum>, 2, 5>;
+
+        let ok = Ident::try_from_read(Cursor::new(b"Ab1")).unwrap();
+        assert_eq!(ok, "Ab1");
+
+        let short = Ident::try_from_read(Cursor::new(b"A")).unwrap_err();
+        assert_eq!(short.kind(), ErrorKind::UnexpectedEof);
+
+        let long = Ident::try_from_read(Cursor::new(b"Ab1234")).unwrap_err();
+        assert_eq!(long.kind(), ErrorKind::UnexpectedEof);
+
+        let bad_charset = Ident::try_from_read(Cursor::new(b"1ab")).unwrap_err();
+        assert_eq!(bad_charset.kind(), ErrorKind::InvalidData);
+    }
+
+    #[cfg(all(feature = "serde", not(target_os = "none")))]
+    #[test]
+    fn serde_json_roundtrip_and_validation() {
+        type Tag = Confined<AsciiString<AlphaUpper, AlphaNumUnderscore>, 2, 8>;
+
+        let tag: Tag = confined_ascii!("RGB_20", AlphaUpper, AlphaNumUnderscore);
+        let json = serde_json::to_string(&tag).unwrap();
+        assert_eq!(json, "\"RGB_20\"");
+        let decoded: Tag = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, tag);
+
+        assert!(serde_json::from_str::<Tag>("\"a_bad\"").is_err());
+        assert!(serde_json::from_str::<Tag>("\"A\"").is_err());
+        assert!(serde_json::from_str::<Tag>("\"ABCDEFGHI\"").is_err());
     }
 }

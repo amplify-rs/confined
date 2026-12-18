@@ -22,8 +22,8 @@
 //! Behaviour of the checked methods when the global allocator is out of
 //! memory.
 //!
-//! The collections which can reserve storage fallibly (`String`, `Vec`,
-//! `VecDeque`, `BinaryHeap` and the hash tables) must report a refused
+//! The collections which can reserve storage fallibly (`String`, `AsciiString`,
+//! `Vec`, `VecDeque`, `BinaryHeap` and the hash tables) must report a refused
 //! allocation as [`Error::CapacityExceeded`] and stay unchanged. An infallible
 //! allocation in such a method would abort the process instead; in this file
 //! it aborts the test binary, which is how a regression shows up here.
@@ -39,8 +39,8 @@
 //! - `duplicates`: the operations which add nothing need no memory;
 //! - `write`: `std::io::Write` of a confined byte vector.
 //!
-//! `BTreeMap`, `BTreeSet`, `LinkedList` and `AsciiString` have no fallible
-//! reservation and are documented to abort; they are not tested here.
+//! `BTreeMap`, `BTreeSet` and `LinkedList` have no fallible reservation and
+//! are documented to abort; they are not tested here.
 
 #![cfg(feature = "std")]
 
@@ -216,10 +216,50 @@ mod construction {
     }
 
     #[test]
+    fn ascii_string_from_a_slice_reports_the_refused_allocation() {
+        use confined::{AlphaNum, AlphaUpper, AsciiString, ConfinedAsciiError};
+
+        let result = out_of_memory(|| "abc".parse::<Confined<AsciiString, 0, 8>>());
+        assert_eq!(
+            result,
+            Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+                len: 0
+            }))
+        );
+        let result = out_of_memory(|| {
+            Confined::<AsciiString<AlphaUpper, AlphaNum>, 0, 8>::try_from_bytes(b"Ab1")
+        });
+        assert_eq!(
+            result,
+            Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+                len: 0
+            }))
+        );
+    }
+
+    #[test]
+    fn ascii_string_from_an_iterator_reports_the_refused_allocation() {
+        use confined::{AsciiChar, AsciiString};
+
+        let result = out_of_memory(|| {
+            Confined::<AsciiString, 0, 8>::try_from_iter([AsciiChar::a, AsciiChar::b])
+        });
+        assert_eq!(result, Err(Error::CapacityExceeded { len: 0 }));
+    }
+
+    #[test]
     fn requested_capacity_reports_the_refused_allocation() {
+        use confined::{AlphaNum, AlphaUpper, AsciiString};
+
         let result = out_of_memory(|| Confined::<Vec<u8>, 0, 8>::try_with_capacity(8));
         assert_eq!(result, Err(Error::CapacityExceeded { len: 0 }));
         let result = out_of_memory(|| Confined::<String, 0, 8>::try_with_capacity(8));
+        assert_eq!(result, Err(Error::CapacityExceeded { len: 0 }));
+        let result = out_of_memory(|| Confined::<AsciiString, 0, 8>::try_with_capacity(8));
+        assert_eq!(result, Err(Error::CapacityExceeded { len: 0 }));
+        let result = out_of_memory(|| {
+            Confined::<AsciiString<AlphaUpper, AlphaNum>, 0, 8>::try_with_capacity(8)
+        });
         assert_eq!(result, Err(Error::CapacityExceeded { len: 0 }));
         let result = out_of_memory(|| Confined::<HashSet<u32>, 0, 8>::try_with_capacity(8));
         assert_eq!(result, Err(Error::CapacityExceeded { len: 0 }));
@@ -227,8 +267,12 @@ mod construction {
 
     #[test]
     fn empty_collection_needs_no_memory() {
+        use confined::AsciiString;
+
         let vec = out_of_memory(Confined::<Vec<u8>, 0, 8>::new);
         assert!(vec.is_empty());
+        let ascii = out_of_memory(Confined::<AsciiString, 0, 8>::new);
+        assert!(ascii.is_empty());
         let map = out_of_memory(Confined::<HashMap<u32, u32>, 0, 8>::new);
         assert!(map.is_empty());
     }
@@ -260,6 +304,49 @@ mod growth {
     #[test]
     fn string_reports_the_refused_allocation() {
         check::<String>(letter);
+    }
+
+    #[test]
+    fn ascii_string_reports_the_refused_allocation() {
+        use confined::{AsciiChar, AsciiString, ConfinedAsciiError};
+
+        let mut col = Confined::<AsciiString, 0, MAX>::try_with_capacity(16).unwrap();
+        let capacity = col.capacity();
+        assert!(capacity > 0 && capacity < MAX);
+        while col.len() < capacity {
+            col.push(AsciiChar::a).unwrap();
+        }
+        assert_eq!(col.capacity(), capacity);
+
+        let len = col.len();
+        assert_eq!(
+            out_of_memory(|| col.push(AsciiChar::b)),
+            Err(Error::CapacityExceeded { len })
+        );
+        assert_eq!(
+            out_of_memory(|| col.insert(0, AsciiChar::b)),
+            Err(Error::CapacityExceeded { len })
+        );
+        assert_eq!(
+            out_of_memory(|| col.try_push('b')),
+            Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+                len
+            }))
+        );
+        assert_eq!(
+            out_of_memory(|| col.try_push_str("b")),
+            Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+                len
+            }))
+        );
+        assert_eq!(
+            out_of_memory(|| col.try_insert(0, 'b')),
+            Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+                len
+            }))
+        );
+        assert_eq!(col.len(), len);
+        assert_eq!(col.capacity(), len);
     }
 
     #[test]
@@ -374,6 +461,23 @@ mod reservation {
         let mut vec = Confined::<Vec<u8>, 0, MAX>::try_with_capacity(16).unwrap();
         assert_eq!(out_of_memory(|| vec.try_reserve(16)), Ok(()));
         assert_eq!(out_of_memory(|| vec.push(1)), Ok(()));
+    }
+
+    #[test]
+    fn ascii_string_reports_the_refused_allocation() {
+        use confined::{AsciiChar, AsciiString};
+
+        let mut col = Confined::<AsciiString, 0, MAX>::try_with_capacity(16).unwrap();
+        let capacity = col.capacity();
+        while col.len() < capacity {
+            col.push(AsciiChar::a).unwrap();
+        }
+        let len = col.len();
+        assert_eq!(
+            out_of_memory(|| col.try_reserve(1)),
+            Err(Error::CapacityExceeded { len })
+        );
+        assert_eq!(col.capacity(), len);
     }
 }
 

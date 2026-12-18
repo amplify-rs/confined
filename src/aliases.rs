@@ -26,8 +26,7 @@ use alloc::vec::Vec;
 #[cfg(feature = "std")]
 use std::collections::{HashMap, HashSet};
 
-#[cfg(feature = "ascii")]
-use ascii::AsciiString;
+use amplify_ascii::{AsciiChar, AsciiString};
 #[cfg(feature = "hashbrown")]
 use collections::hashbrown::{HashMap as HbMap, HashSet as HbSet};
 
@@ -48,45 +47,30 @@ pub type ConfinedString<const MIN: usize = 0, const MAX: usize = U64MAX> =
 /// [`String`] which contains at least a single byte.
 pub type NonEmptyString<const MAX: usize = U64MAX> = Confined<String, ONE, MAX>;
 
-/// [`AsciiString`] with maximum 255 characters.
-#[cfg(feature = "ascii")]
-pub type TinyAscii = Confined<AsciiString, ZERO, U8MAX>;
-/// [`AsciiString`] with maximum 2^16-1 characters.
-#[cfg(feature = "ascii")]
-pub type SmallAscii = Confined<AsciiString, ZERO, U16MAX>;
-/// [`AsciiString`] with maximum 2^24-1 characters.
-#[cfg(feature = "ascii")]
-pub type MediumAscii = Confined<AsciiString, ZERO, U24MAX>;
-/// [`AsciiString`] with maximum 2^32-1 characters.
-#[cfg(feature = "ascii")]
-pub type LargeAscii = Confined<AsciiString, ZERO, U32MAX>;
-/// Confined [`AsciiString`].
-#[cfg(feature = "ascii")]
-pub type ConfinedAscii<const MIN: usize = 0, const MAX: usize = U64MAX> =
-    Confined<AsciiString, MIN, MAX>;
-/// [`AsciiString`] which contains at least a single character.
-#[cfg(feature = "ascii")]
-pub type NonEmptyAscii<const MAX: usize = U64MAX> = Confined<AsciiString, ONE, MAX>;
-
-/// [`RString`](crate::RString) with maximum 255 characters.
-#[cfg(feature = "ascii")]
-pub type TinyRString<C1, C = C1> = crate::RString<C1, C, ZERO, U8MAX>;
-/// [`RString`](crate::RString) with maximum 2^16-1 characters.
-#[cfg(feature = "ascii")]
-pub type SmallRString<C1, C = C1> = crate::RString<C1, C, ZERO, U16MAX>;
-/// [`RString`](crate::RString) with maximum 2^24-1 characters.
-#[cfg(feature = "ascii")]
-pub type MediumRString<C1, C = C1> = crate::RString<C1, C, ZERO, U24MAX>;
-/// [`RString`](crate::RString) with maximum 2^32-1 characters.
-#[cfg(feature = "ascii")]
-pub type LargeRString<C1, C = C1> = crate::RString<C1, C, ZERO, U32MAX>;
-/// Confined [`RString`](crate::RString).
-#[cfg(feature = "ascii")]
-pub type ConfinedRString<C1, C = C1, const MIN: usize = 0, const MAX: usize = U64MAX> =
-    crate::RString<C1, C, MIN, MAX>;
-/// [`RString`](crate::RString) which contains at least a single character.
-#[cfg(feature = "ascii")]
-pub type NonEmptyRString<C1, C = C1, const MAX: usize = U64MAX> = crate::RString<C1, C, ONE, MAX>;
+/// [`AsciiString`] with maximum 255 characters, optionally restricted to
+/// character sets `<C, Rest>`.
+pub type TinyAscii<C = AsciiChar, Rest = C> = Confined<AsciiString<C, Rest>, ZERO, U8MAX>;
+/// [`AsciiString`] with maximum 2^16-1 characters, optionally restricted to
+/// character sets `<C, Rest>`.
+pub type SmallAscii<C = AsciiChar, Rest = C> = Confined<AsciiString<C, Rest>, ZERO, U16MAX>;
+/// [`AsciiString`] with maximum 2^24-1 characters, optionally restricted to
+/// character sets `<C, Rest>`.
+pub type MediumAscii<C = AsciiChar, Rest = C> = Confined<AsciiString<C, Rest>, ZERO, U24MAX>;
+/// [`AsciiString`] with maximum 2^32-1 characters, optionally restricted to
+/// character sets `<C, Rest>`.
+pub type LargeAscii<C = AsciiChar, Rest = C> = Confined<AsciiString<C, Rest>, ZERO, U32MAX>;
+/// Confined [`AsciiString`], optionally restricted to character sets `<C,
+/// Rest>`.
+pub type ConfinedAscii<
+    const MIN: usize = ZERO,
+    const MAX: usize = U64MAX,
+    C = AsciiChar,
+    Rest = C,
+> = Confined<AsciiString<C, Rest>, MIN, MAX>;
+/// [`AsciiString`] which contains at least a single character, optionally
+/// restricted to character sets `<C, Rest>`.
+pub type NonEmptyAscii<const MAX: usize = U64MAX, C = AsciiChar, Rest = C> =
+    Confined<AsciiString<C, Rest>, ONE, MAX>;
 
 /// [`Vec<u8>`] with maximum 255 bytes.
 pub type TinyBlob<A = Global> = Confined<Vec<u8, A>, ZERO, U8MAX>;

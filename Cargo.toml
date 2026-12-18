@@ -38,10 +38,10 @@ name = "cortex_m"
 required-features = ["heapless"]
 
 [dependencies]
-collections = { package = "collections-traits", version = "0.2.0", default-features = false }
+collections = { package = "collections-traits", version = "0.3.0", default-features = false }
+amplify_ascii = { version = "0.2.0", default-features = false }
 amplify_num = { version = "0.6.0-beta.1", default-features = false }
 
-ascii = { version = "1.1.0", default-features = false, optional = true }
 heapless = { version = "0.9.4", default-features = false, optional = true }
 indexmap = { version = "2.14.2", default-features = false, optional = true }
 rand = { version = "0.9.1", optional = true }
@@ -55,18 +55,18 @@ serde_json = "1.0"
 default = ["std", "hex"]
 all = ["std", "hex", "rand", "ascii-serde", "indexmap", "hashbrown", "heapless", "serde"]
 
-alloc = ["collections/alloc", "amplify_num/alloc", "serde?/alloc"]
-std = ["alloc", "collections/std", "ascii?/std", "indexmap?/std", "amplify_num/std", "serde?/std"]
+alloc = ["collections/alloc", "collections/ascii", "amplify_ascii/alloc", "amplify_num/alloc", "serde?/alloc"]
+std = ["alloc", "collections/std", "indexmap?/std", "amplify_num/std", "serde?/std"]
 hex = ["amplify_num/hex"]
 rand = ["dep:rand"]
 
-ascii = ["alloc", "dep:ascii", "ascii/alloc", "collections/ascii"]
+ascii = ["alloc"]
 indexmap = ["alloc", "dep:indexmap", "collections/indexmap"]
 hashbrown = ["alloc", "collections/hashbrown"]
 heapless = ["dep:heapless", "collections/heapless"]
 
-serde = ["dep:serde", "indexmap?/serde"]
-ascii-serde = ["ascii", "serde", "std", "ascii/serde"]
+serde = ["dep:serde", "amplify_ascii/serde", "indexmap?/serde"]
+ascii-serde = ["ascii", "serde"]
 
 [package.metadata.docs.rs]
 features = ["all"]

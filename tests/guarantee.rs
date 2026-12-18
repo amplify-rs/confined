@@ -61,28 +61,27 @@ fn from_str_checks_limits() {
 }
 
 #[test]
-#[cfg(feature = "ascii")]
 fn ascii_from_str_checks_limits() {
-    use confined::AsciiError;
+    use confined::ConfinedAsciiError;
     use confined::ascii::AsciiString;
 
     type Short = Confined<AsciiString, 1, 3>;
 
     assert_eq!(
         "abcd".parse::<Short>(),
-        Err(AsciiError::Confinement(Error::Oversize {
+        Err(ConfinedAsciiError::Confinement(Error::Oversize {
             len: 4,
             max_len: 3
         }))
     );
     assert_eq!(
         "".parse::<Short>(),
-        Err(AsciiError::Confinement(Error::Undersize {
+        Err(ConfinedAsciiError::Confinement(Error::Undersize {
             len: 0,
             min_len: 1
         }))
     );
-    std::assert_matches!("€".parse::<Short>(), Err(AsciiError::Ascii(_)));
+    std::assert_matches!("€".parse::<Short>(), Err(ConfinedAsciiError::Ascii(_)));
     assert_eq!("abc".parse::<Short>().unwrap().as_str(), "abc");
 }
 
@@ -449,15 +448,14 @@ fn first_mut_and_last_mut() {
 }
 
 #[test]
-#[cfg(feature = "ascii")]
 fn ascii_first_and_last() {
     use confined::ascii::{AsciiChar, AsciiString};
 
     let mut s: Confined<AsciiString, 2, 8> = "abc".parse().unwrap();
-    assert_eq!(*s.first(), AsciiChar::a);
-    assert_eq!(*s.last(), AsciiChar::c);
-    *s.first_mut() = AsciiChar::x;
-    *s.last_mut() = AsciiChar::z;
+    assert_eq!(s.first(), AsciiChar::a);
+    assert_eq!(s.last(), AsciiChar::c);
+    assert_eq!(s.set_first(AsciiChar::x), AsciiChar::a);
+    assert_eq!(s.set_last(AsciiChar::z), AsciiChar::c);
     assert_eq!(s.as_str(), "xbz");
 }
 
@@ -809,10 +807,10 @@ mod serde_support {
         );
     }
 
-    #[cfg(feature = "ascii-serde")]
+    #[cfg(all(feature = "alloc", feature = "serde"))]
     #[test]
     fn ascii_serialization_round_trip_and_bounds() {
-        use confined::ascii::AsciiString;
+        use confined::ascii::{AlphaNum, AlphaUpper, AsciiString};
 
         type Short = Confined<AsciiString, 1, 3>;
 
@@ -829,5 +827,22 @@ mod serde_support {
             Error::Undersize { len: 0, min_len: 1 }.to_string()
         );
         assert!(Short::deserialize(serialized_string("€")).is_err());
+
+        type Ident = Confined<AsciiString<AlphaUpper, AlphaNum>, 2, 4>;
+        let ident: Ident = "A1".parse().unwrap();
+        let tokens = ident.serialize(TokenSerializer).unwrap();
+        assert_eq!(tokens, serialized_string("A1"));
+        assert_eq!(Ident::deserialize(tokens).unwrap(), ident);
+        assert!(Ident::deserialize(serialized_string("1A")).is_err());
+        assert_eq!(
+            Ident::deserialize(serialized_string("A")).unwrap_err().0,
+            Error::Undersize { len: 1, min_len: 2 }.to_string()
+        );
+        assert_eq!(
+            Ident::deserialize(serialized_string("A1234"))
+                .unwrap_err()
+                .0,
+            Error::Oversize { len: 5, max_len: 4 }.to_string()
+        );
     }
 }
