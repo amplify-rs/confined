@@ -1,6 +1,6 @@
 [package]
 name = "confined_io"
-version = "0.5.0-beta.3"
+version = "0.5.0-beta.4"
 authors = ["Dr Maxim Orlovsky <orlovsky@ubideco.org>"]
 description = "Byte-confined streaming I/O readers, writers, and bidirectional streams"
 repository = "https://github.com/rust-amplify/confined"
