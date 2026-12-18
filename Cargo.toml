@@ -17,7 +17,7 @@ unimplemented = "warn"
 
 [package]
 name = "confined"
-version = "0.5.0-beta.4"
+version = "0.5.0-beta.5"
 authors = ["Dr Maxim Orlovsky <orlovsky@ubideco.org>"]
 description = "Confined collections with compile-time size guarantees"
 repository = "https://github.com/rust-amplify/confined"

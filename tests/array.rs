@@ -276,6 +276,7 @@ mod random {
 
 #[cfg(all(feature = "serde", feature = "hex", feature = "alloc"))]
 mod serde_encoding {
+    #[cfg(feature = "std")]
     use alloc::format;
     use alloc::string::{String, ToString};
     use alloc::vec::Vec;

@@ -360,7 +360,7 @@ impl<C: AsciiCharset, const MAX_LEN: usize> Confined<AsciiString<C, C>, ZERO, MA
     /// A string with a lower bound has no such method, so the call fails to
     /// compile:
     ///
-    /// ```compile_fail,E0599
+    /// ```compile_fail,E0596
     /// # use confined::Confined;
     /// # use confined::ascii::{AsciiChar, AsciiString};
     /// let mut string: Confined<AsciiString, 1, 3> = "ab".parse().unwrap();
