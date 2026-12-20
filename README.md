@@ -683,9 +683,15 @@ I/O (see [SECURITY.md](./SECURITY.md)).
 
 `amplify_ascii` is re-exported unconditionally (`confined::ascii` and at crate
 root), providing `AsciiCharset`, `AsciiChar` (`0x00..=0x7F`), `AsciiPrintable`
-(`0x20..=0x7E`), 23 restricted ASCII subset enums (`Alpha*`, `Dec*`, `Hex*`,
+(`0x20..=0x7E`), `AsciiGraphic` (`0x21..=0x7E`), 23 restricted ASCII subset enums (`Alpha*`, `Dec*`, `Hex*`,
 `AlphaNum*`), `AsciiStr<'a, C, Rest>`, and compile-time `astr!` even in
 allocator-free `#![no_std]` code.
+
+With `heapless`, `ConfinedHeaplessAscii<CAP, MIN, MAX, C, Rest, L>`
+stores up to `CAP` bytes inline. Use `NonEmptyHeaplessAscii<64, AsciiGraphic>`
+for a key of 1 to 64 visible ASCII characters. Both variants accept
+`try_from_str`, `try_from_bytes` and `try_from_ascii_str`. With `serde`
+they serialize as plain strings and can be used directly as map keys.
 
 With `alloc`, `Confined<AsciiString<C, Rest>, MIN, MAX>` (`TinyAscii`,
 `SmallAscii`, `MediumAscii`, `LargeAscii`, `ConfinedAscii`, `NonEmptyAscii`),

@@ -89,11 +89,11 @@ mod macros;
 pub use aliases::*;
 pub use array::*;
 pub use base::{Confined, Entry, ItemLen};
-pub use error::Error;
+pub use error::{ConfinedAsciiError, Error};
 #[cfg(feature = "heapless")]
 pub use fixed::*;
-#[cfg(feature = "alloc")]
-pub use imp::ConfinedAsciiError;
+#[cfg(feature = "heapless")]
+pub use imp::{ConfinedHeaplessAscii, NonEmptyHeaplessAscii};
 
 /// Constant for a minimal size of a confined collection.
 pub const ZERO: usize = 0;

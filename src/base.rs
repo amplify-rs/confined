@@ -31,8 +31,20 @@ use super::Error;
 
 /// The confinement for the collection.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Confined<C, const MIN_LEN: usize, const MAX_LEN: usize>(pub(crate) C);
+
+#[cfg(feature = "serde")]
+impl<C: sealed::Confinement + serde::Serialize, const MIN: usize, const MAX: usize> serde::Serialize
+    for Confined<C, MIN, MAX>
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if C::SERDE_TRANSPARENT {
+            self.0.serialize(serializer)
+        } else {
+            serializer.serialize_newtype_struct("Confined", &self.0)
+        }
+    }
+}
 
 #[cfg(feature = "serde")]
 #[allow(private_bounds)]
@@ -48,8 +60,10 @@ where
     where
         D: serde::Deserializer<'de>,
     {
-        // The data are read in the same form as the derived `Serialize`
-        // writes them: as a newtype struct named `Confined`.
+        if C::SERDE_TRANSPARENT {
+            return Self::try_from(C::deserialize(deserializer)?).map_err(serde::de::Error::custom);
+        }
+
         #[derive(serde::Deserialize)]
         #[serde(rename = "Confined")]
         struct Unchecked<C>(C);
@@ -158,6 +172,11 @@ pub(crate) mod sealed {
     use super::ItemLen;
 
     pub(crate) trait Confinement: Sized {
+        /// Use the inner representation directly for types used as plain string
+        /// keys.
+        #[cfg(feature = "serde")]
+        const SERDE_TRANSPARENT: bool = false;
+
         fn confined_len(&self) -> usize;
         fn clear(&mut self);
     }

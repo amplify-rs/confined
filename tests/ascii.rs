@@ -813,3 +813,68 @@ mod restricted_subsets {
         assert!(serde_json::from_str::<Tag>("\"ABCDEFGHI\"").is_err());
     }
 }
+
+#[cfg(feature = "alloc")]
+mod ascii_conversion_and_mutation {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::*;
+
+    #[test]
+    fn typed_and_raw_inputs_validate_without_changing_content() {
+        type Tag = confined::ConfinedAscii<1, 4, AlphaUpper, AlphaNum>;
+        let text = "A12";
+        let tag: Tag = text.as_bytes().try_into().unwrap();
+        let view = astr!("A12", AlphaUpper, AlphaNum);
+        let from_view: Tag = view.try_into().unwrap();
+        assert_eq!(tag, from_view);
+        assert_eq!(tag, view);
+        assert_eq!(tag, *text);
+        assert_eq!(tag, text);
+        assert_eq!(tag, String::from(text));
+        let ascii: AsciiString<AlphaUpper, AlphaNum> = tag.clone().into();
+        assert_eq!(tag, ascii);
+        assert_eq!(Vec::<u8>::from(tag), text.as_bytes());
+        let err = TryInto::<Tag>::try_into(String::from("A!")).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfinedAsciiError::Ascii(AsciiError { pos: 1, .. })
+        ));
+        assert!(matches!(
+            TryInto::<Tag>::try_into(Vec::from(&b"1a"[..])),
+            Err(ConfinedAsciiError::Ascii(AsciiError { pos: 0, .. }))
+        ));
+    }
+
+    #[test]
+    fn extending_and_inserting_are_atomic_for_distinct_charsets() {
+        let mut tag = confined::ConfinedAscii::<0, 4, AlphaUpper, Dec>::new();
+        tag.try_push_str("").unwrap();
+        assert!(tag.try_push_str("1").is_err());
+        tag.try_push_str("A1").unwrap();
+        assert!(matches!(
+            tag.try_insert(0, 'B'),
+            Err(ConfinedAsciiError::Ascii(AsciiError { pos: 1, .. }))
+        ));
+        assert_eq!(
+            tag.try_insert(3, '2'),
+            Err(Error::OutOfBoundary { index: 3, len: 2 }.into())
+        );
+        assert!(tag.try_push_str("2A").is_err());
+        assert_eq!(
+            tag.try_push_str("234"),
+            Err(Error::Oversize { len: 2, max_len: 4 }.into())
+        );
+        assert_eq!(tag, "A1");
+        tag.try_push_str("23").unwrap();
+        tag.try_push_str("").unwrap();
+        assert_eq!(tag, "A123");
+        let mut letters = confined::ConfinedAscii::<0, 4, Alpha>::new();
+        assert_eq!(
+            letters.insert(1, Alpha::A),
+            Err(Error::OutOfBoundary { index: 1, len: 0 })
+        );
+        assert!(letters.is_empty());
+    }
+}

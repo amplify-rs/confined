@@ -41,6 +41,8 @@ mod hashbrown;
 mod ascii;
 #[cfg(all(feature = "indexmap", feature = "alloc"))]
 mod indexed;
+#[cfg(feature = "heapless")]
+mod fixed_ascii;
 
-#[cfg(feature = "alloc")]
-pub use self::ascii::ConfinedAsciiError;
+#[cfg(feature = "heapless")]
+pub use fixed_ascii::{ConfinedHeaplessAscii, NonEmptyHeaplessAscii};

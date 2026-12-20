@@ -311,3 +311,163 @@ fn reservations_check_confinement_before_native_capacity() {
     ));
     assert_eq!(vec.as_slice(), &[1]);
 }
+
+#[test]
+fn ascii_bounds_charset_and_capacity_are_independent() {
+    use confined::{
+        Alpha, AlphaNum, AsciiGraphic, ConfinedAsciiError, ConfinedHeaplessAscii,
+        NonEmptyHeaplessAscii, astr,
+    };
+
+    type Tag = ConfinedHeaplessAscii<8, 2, 4, Alpha, AlphaNum, u8>;
+    let tag = Tag::try_from_ascii_str(astr!("A123", Alpha, AlphaNum)).unwrap();
+    assert_eq!(tag.as_str(), "A123");
+    assert!(matches!(
+        Tag::try_from_str("A"),
+        Err(ConfinedAsciiError::Confinement(Error::Undersize {
+            len: 1,
+            min_len: 2
+        }))
+    ));
+    assert!(matches!(
+        Tag::try_from_bytes(b"A1234"),
+        Err(ConfinedAsciiError::Confinement(Error::Oversize {
+            len: 5,
+            max_len: 4
+        }))
+    ));
+    assert!(matches!(
+        Tag::try_from_str("12"),
+        Err(ConfinedAsciiError::Ascii(_))
+    ));
+    assert!(matches!(
+        Tag::try_from_str("A+"),
+        Err(ConfinedAsciiError::Ascii(_))
+    ));
+
+    type Small = ConfinedHeaplessAscii<2, 0, 3, AsciiGraphic>;
+    assert_eq!(
+        Small::try_from_str("abc"),
+        Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+            len: 2
+        }))
+    );
+    let mut key = Small::new();
+    key.push(AsciiGraphic::a).unwrap();
+    key.push(AsciiGraphic::b).unwrap();
+    assert_eq!(
+        key.push(AsciiGraphic::c),
+        Err(Error::CapacityExceeded { len: 2 })
+    );
+    assert_eq!(key, "ab");
+    key.clear();
+    assert!(key.is_empty());
+
+    type Name = NonEmptyHeaplessAscii<3, AsciiGraphic>;
+    assert!(Name::try_from_str("").is_err());
+    let mut name: Name = "c++".parse().unwrap();
+    assert_eq!(
+        name.push(AsciiGraphic::A),
+        Err(Error::Oversize { len: 3, max_len: 3 })
+    );
+    assert_eq!(name, "c++");
+}
+
+#[cfg(all(feature = "serde", not(target_os = "none")))]
+#[test]
+fn heapless_ascii_serde_checks_characters_and_both_bounds() {
+    use confined::{AsciiGraphic, ConfinedHeaplessAscii};
+
+    type Key = ConfinedHeaplessAscii<8, 1, 3, AsciiGraphic>;
+    let key: Key = serde_json::from_str(r#""c++""#).unwrap();
+    assert_eq!(serde_json::to_string(&key).unwrap(), r#""c++""#);
+    for bad in [r#""""#, r#""a b""#, r#""abcd""#] {
+        assert!(serde_json::from_str::<Key>(bad).is_err());
+    }
+}
+
+#[test]
+fn heapless_ascii_inputs_share_bounds_and_borrowed_key_semantics() {
+    use std::borrow::Borrow;
+    use std::collections::HashMap;
+
+    use confined::{AsciiGraphic, ConfinedAsciiError, ConfinedHeaplessAscii, astr};
+
+    type Key = ConfinedHeaplessAscii<3, 1, 4, AsciiGraphic, AsciiGraphic, u8>;
+    let text = "a+b";
+    let key: Key = text.try_into().unwrap();
+    let raw: Key = text.as_bytes().try_into().unwrap();
+    let validated: Key = astr!("a+b", AsciiGraphic).try_into().unwrap();
+    assert_eq!(raw, key);
+    assert_eq!(validated, key);
+    assert_eq!(key, *text);
+    let bytes: &[u8] = key.as_ref();
+    let borrowed: &str = key.borrow();
+    let view: &str = key.as_ref();
+    assert_eq!(bytes, text.as_bytes());
+    assert_eq!(view, borrowed);
+    let map = HashMap::from([(key, 42)]);
+    assert_eq!(map.get(text), Some(&42));
+
+    assert_eq!(
+        Key::try_from_ascii_str(astr!("abcd", AsciiGraphic)),
+        Err(Error::CapacityExceeded { len: 3 })
+    );
+    assert_eq!(
+        Key::try_from_bytes(b"abcd"),
+        Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
+            len: 3
+        }))
+    );
+    assert_eq!(
+        Key::try_from_bytes(b"abcde"),
+        Err(ConfinedAsciiError::Confinement(Error::Oversize {
+            len: 5,
+            max_len: 4
+        }))
+    );
+    let err = Key::try_from_bytes(b"x\xff").unwrap_err();
+    assert!(matches!(
+        err,
+        ConfinedAsciiError::Ascii(confined::AsciiError { pos: 1, .. })
+    ));
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn heapless_ascii_owned_inputs_use_the_same_validation() {
+    use std::borrow::Cow;
+    use std::string::String;
+
+    use confined::{AsciiGraphic, NonEmptyHeaplessAscii};
+
+    type Key = NonEmptyHeaplessAscii<4, AsciiGraphic>;
+    let key: Key = String::from("c++").try_into().unwrap();
+    let boxed: Box<str> = key.clone().into();
+    assert_eq!(&*boxed, "c++");
+    assert_eq!(TryInto::<Key>::try_into(boxed), Ok(key.clone()));
+    for input in [Cow::Borrowed("c++"), Cow::Owned(String::from("c++"))] {
+        let other: Key = input.try_into().unwrap();
+        assert_eq!(other, key);
+    }
+    assert_eq!(String::from(key), "c++");
+    assert!(TryInto::<Key>::try_into(String::new()).is_err());
+    assert!(TryInto::<Key>::try_into(Box::<str>::from("a b")).is_err());
+    assert!(TryInto::<Key>::try_into(Cow::Borrowed("abcde")).is_err());
+}
+
+#[cfg(all(feature = "serde", not(target_os = "none")))]
+#[test]
+fn heapless_ascii_map_keys_roundtrip_as_plain_strings() {
+    use std::collections::BTreeMap;
+
+    use confined::{AlphaNum, AlphaUpper, NonEmptyHeaplessAscii};
+
+    type Keys = BTreeMap<NonEmptyHeaplessAscii<3, AlphaUpper, AlphaNum>, u8>;
+    let keys: Keys = serde_json::from_str(r#"{"A\u0031":1,"B":2}"#).unwrap();
+    assert_eq!(keys.get("A1"), Some(&1));
+    assert_eq!(serde_json::to_string(&keys).unwrap(), r#"{"A1":1,"B":2}"#);
+    for invalid in [r#"{"":1}"#, r#"{"1X":1}"#, r#"{"A-":1}"#, r#"{"A123":1}"#] {
+        assert!(serde_json::from_str::<Keys>(invalid).is_err());
+    }
+}

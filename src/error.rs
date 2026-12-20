@@ -21,6 +21,59 @@
 
 use core::fmt::{self, Display, Formatter};
 
+use amplify_ascii::AsciiError;
+
+/// Errors when constructing or mutating a confined ASCII string.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum ConfinedAsciiError {
+    /// Input or mutation violated ASCII or [`amplify_ascii::AsciiCharset`]
+    /// invariants.
+    Ascii(AsciiError),
+
+    /// Confinement length, capacity, or index bounds were violated.
+    Confinement(Error),
+}
+
+impl From<AsciiError> for ConfinedAsciiError {
+    #[inline]
+    fn from(err: AsciiError) -> Self {
+        Self::Ascii(err)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<S> From<amplify_ascii::FromAsciiError<S>> for ConfinedAsciiError {
+    #[inline]
+    fn from(err: amplify_ascii::FromAsciiError<S>) -> Self {
+        Self::Ascii(err.ascii_error())
+    }
+}
+
+impl From<Error> for ConfinedAsciiError {
+    #[inline]
+    fn from(err: Error) -> Self {
+        Self::Confinement(err)
+    }
+}
+
+impl Display for ConfinedAsciiError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ascii(e) => Display::fmt(e, f),
+            Self::Confinement(e) => Display::fmt(e, f),
+        }
+    }
+}
+
+impl core::error::Error for ConfinedAsciiError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Ascii(e) => Some(e),
+            Self::Confinement(e) => Some(e),
+        }
+    }
+}
+
 /// Errors when confinement constraints were not met.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum Error {

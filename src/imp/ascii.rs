@@ -22,64 +22,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
-use core::fmt::{self, Display, Formatter};
 use core::str::FromStr;
 
-use amplify_ascii::{
-    AsciiChar, AsciiCharset, AsciiError, AsciiStr, AsciiString, FromAsciiError, InvalidAsciiChar,
-};
+use amplify_ascii::{AsciiChar, AsciiCharset, AsciiError, AsciiStr, AsciiString, InvalidAsciiChar};
 
-use crate::{Confined, Error, ZERO};
-
-/// Errors generated when constructing or mutating a [`Confined<AsciiString<C,
-/// Rest>, MIN, MAX>`].
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub enum ConfinedAsciiError {
-    /// Input or mutation violated ASCII or [`AsciiCharset`] invariants.
-    Ascii(AsciiError),
-
-    /// Confinement length, capacity, or index bounds were violated.
-    Confinement(Error),
-}
-
-impl From<AsciiError> for ConfinedAsciiError {
-    #[inline]
-    fn from(err: AsciiError) -> Self {
-        Self::Ascii(err)
-    }
-}
-
-impl<S> From<FromAsciiError<S>> for ConfinedAsciiError {
-    #[inline]
-    fn from(err: FromAsciiError<S>) -> Self {
-        Self::Ascii(err.ascii_error())
-    }
-}
-
-impl From<Error> for ConfinedAsciiError {
-    #[inline]
-    fn from(err: Error) -> Self {
-        Self::Confinement(err)
-    }
-}
-
-impl Display for ConfinedAsciiError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ascii(e) => Display::fmt(e, f),
-            Self::Confinement(e) => Display::fmt(e, f),
-        }
-    }
-}
-
-impl core::error::Error for ConfinedAsciiError {
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        match self {
-            Self::Ascii(e) => Some(e),
-            Self::Confinement(e) => Some(e),
-        }
-    }
-}
+use crate::{Confined, ConfinedAsciiError, Error, ZERO};
 
 impl<C: AsciiCharset, Rest: AsciiCharset, const MIN_LEN: usize, const MAX_LEN: usize>
     Confined<AsciiString<C, Rest>, MIN_LEN, MAX_LEN>

@@ -63,7 +63,7 @@ rand = ["dep:rand"]
 ascii = ["alloc"]
 indexmap = ["alloc", "dep:indexmap", "collections/indexmap"]
 hashbrown = ["alloc", "collections/hashbrown"]
-heapless = ["dep:heapless", "collections/heapless"]
+heapless = ["dep:heapless", "collections/heapless", "amplify_ascii/heapless"]
 
 serde = ["dep:serde", "amplify_ascii/serde", "indexmap?/serde"]
 ascii-serde = ["ascii", "serde"]
@@ -76,3 +76,7 @@ features = ["all"]
 # `unsafe` blocks for custom test allocators.
 [lints]
 workspace = true
+
+# Use the sibling checkout until heapless ASCII support is released.
+[patch.crates-io]
+amplify_ascii = { path = "../amplify-str/ascii" }
