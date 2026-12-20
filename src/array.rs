@@ -19,8 +19,7 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
-//! Fixed-length array wrapper types with optional hex, serde, and random
-//! generation support.
+//! Fixed-length array wrapper types with optional hex and serde support.
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -167,15 +166,6 @@ impl<T, const LEN: usize, const REVERSE_STR: bool> Array<T, LEN, REVERSE_STR> {
 }
 
 impl<const LEN: usize, const REVERSE_STR: bool> Array<u8, LEN, REVERSE_STR> {
-    /// Generates array from `rand::rng` random number generator.
-    #[cfg(feature = "rand")]
-    pub fn random() -> Self {
-        use rand::RngCore;
-        let mut entropy = [0u8; LEN];
-        rand::rng().fill_bytes(&mut entropy);
-        Self(entropy)
-    }
-
     /// Constructs array filled with zero bytes.
     pub const fn zero() -> Self {
         Self([0u8; LEN])
@@ -800,11 +790,6 @@ mod test {
         assert_eq!(&slice32.to_vec(), &data);
         assert_eq!(&slice32.as_array()[..], &data);
         assert_eq!(slice32.into_array(), data);
-
-        #[cfg(feature = "rand")]
-        {
-            let _ = Bytes32::random();
-        }
     }
 
     #[test]

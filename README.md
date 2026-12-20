@@ -162,7 +162,6 @@ crates.io.
 | `std`         |    yes    | Implies `alloc`; standard `HashMap` / `HashSet`, `std::io` read/write support, and standard-library integration for enabled dependencies |
 | `alloc`       | via `std` | Allocating collections (`Vec`, `String`, `AsciiString`, trees, lists and heaps), usable without `std`                                    |
 | `hex`         |    yes    | Hex formatting and bounded `amplify_num::hex::FromHex` for confined byte vectors when `alloc` is enabled; does not itself enable `alloc` |
-| `rand`        |    no     | Random generation constructors for fixed-length `Array` wrappers                                                                         |
 | `ascii`       |    no     | Backwards-compatible alias for `alloc` (`amplify_ascii` is always re-exported as `confined::ascii`)                                      |
 | `indexmap`    |    no     | Implies `alloc`, not `std`; custom-hasher `IndexMap` / `IndexSet` and the `confined::indexmap` re-export                                 |
 | `hashbrown`   |    no     | Implies `alloc`, not `std`; allocator-aware `HashMap` / `HashSet` and the `confined::hashbrown` re-export                                |

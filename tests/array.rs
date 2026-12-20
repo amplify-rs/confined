@@ -262,18 +262,6 @@ mod bitwise {
     }
 }
 
-#[cfg(feature = "rand")]
-mod random {
-    use super::*;
-
-    #[test]
-    fn random_generates_arrays_of_configured_length() {
-        assert_eq!(Array::<u8, 0>::random().as_slice(), &[] as &[u8]);
-        assert_eq!(Bytes32::random().as_slice().len(), 32);
-        assert_eq!(Bytes32StrRev::random().as_slice().len(), 32);
-    }
-}
-
 #[cfg(all(feature = "serde", feature = "hex", feature = "alloc"))]
 mod serde_encoding {
     #[cfg(feature = "std")]
