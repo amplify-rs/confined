@@ -30,14 +30,14 @@ use confined::{Confined, Error, ItemLen};
 
 type Hasher = BuildHasherDefault<DefaultHasher>;
 
-fn native_capacity<C: ItemLen<Item = u8>>(mut col: Confined<C, 0, 3>) {
+fn full_capacity<C: ItemLen<Item = u8>>(mut col: Confined<C, 0, 2>) {
     assert_eq!(col.extend([1, 2]), Ok(()));
-    assert!(matches!(col.push(3), Err(Error::CapacityExceeded { .. })));
+    assert_eq!(col.push(3), Err(Error::Oversize { len: 2, max_len: 2 }));
     assert_eq!(col.len(), 2);
-    assert!(matches!(
+    assert_eq!(
         col.extend([3, 4]),
-        Err(Error::CapacityExceeded { .. })
-    ));
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    );
     assert_eq!(col.len(), 2);
     col.clear();
     assert!(col.is_empty());
@@ -46,13 +46,13 @@ fn native_capacity<C: ItemLen<Item = u8>>(mut col: Confined<C, 0, 3>) {
 }
 
 #[test]
-fn sequences_and_sets_report_native_capacity_without_panicking() {
-    native_capacity(Confined::<Vec<u8, 2>, 0, 3>::new());
-    native_capacity(Confined::<Vec<u8, 2, u8>, 0, 3>::new());
-    native_capacity(Confined::<Deque<u8, 2>, 0, 3>::new());
-    native_capacity(Confined::<BinaryHeap<u8, Max, 2>, 0, 3>::new());
-    native_capacity(Confined::<BinaryHeap<u8, Min, 2>, 0, 3>::new());
-    native_capacity(Confined::<IndexSet<u8, Hasher, 2>, 0, 3>::new());
+fn sequences_and_sets_enforce_bounds_at_full_capacity_without_panicking() {
+    full_capacity(Confined::<Vec<u8, 2>, 0, 2>::new());
+    full_capacity(Confined::<Vec<u8, 2, u8>, 0, 2>::new());
+    full_capacity(Confined::<Deque<u8, 2>, 0, 2>::new());
+    full_capacity(Confined::<BinaryHeap<u8, Max, 2>, 0, 2>::new());
+    full_capacity(Confined::<BinaryHeap<u8, Min, 2>, 0, 2>::new());
+    full_capacity(Confined::<IndexSet<u8, Hasher, 2>, 0, 2>::new());
 }
 
 #[test]
@@ -67,8 +67,8 @@ fn vec_constructor_and_removal_preserve_bounds() {
         Err(Error::Oversize { len: 3, max_len: 2 })
     ));
     assert!(matches!(
-        Confined::<Vec<u8, 2>, 0, 4>::try_from_iter([1, 2, 3]),
-        Err(Error::CapacityExceeded { .. })
+        Confined::<Vec<u8, 2>, 0, 2>::try_from_iter([1, 2, 3]),
+        Err(Error::Oversize { len: 3, max_len: 2 })
     ));
     let mut vec = Bounded::try_from_iter([1, 2]).unwrap();
     assert_eq!(vec.push(3), Err(Error::Oversize { len: 2, max_len: 2 }));
@@ -91,24 +91,24 @@ fn vec_constructor_and_removal_preserve_bounds() {
 }
 
 #[test]
-fn strings_count_bytes_for_confinement_and_native_capacity() {
+fn strings_count_bytes_for_confinement_and_full_capacity() {
     let mut s = Confined::<String<4, u8>, 0, 3>::new();
     assert_eq!(s.push('€'), Ok(()));
     assert_eq!(s.len(), 3);
     assert_eq!(s.push('a'), Err(Error::Oversize { len: 3, max_len: 3 }));
     assert_eq!(s.as_str(), "€");
 
-    let mut s = Confined::<String<4>, 0, 8>::new();
+    let mut s = Confined::<String<4>, 0, 4>::new();
     assert_eq!(s.extend(['a', '€']), Ok(()));
     assert_eq!(s.len(), 4);
-    assert!(matches!(s.push('b'), Err(Error::CapacityExceeded { .. })));
+    assert_eq!(s.push('b'), Err(Error::Oversize { len: 4, max_len: 4 }));
     assert_eq!(s.as_str(), "a€");
     s.clear();
     assert_eq!(s.push('a'), Ok(()));
-    assert!(matches!(
+    assert_eq!(
         s.extend(['b', '€']),
-        Err(Error::CapacityExceeded { .. })
-    ));
+        Err(Error::Oversize { len: 2, max_len: 4 })
+    );
     assert_eq!(s.as_str(), "ab");
 
     assert!(matches!(
@@ -120,24 +120,24 @@ fn strings_count_bytes_for_confinement_and_native_capacity() {
         Err(Error::Oversize { len: 4, max_len: 3 })
     ));
     assert!(matches!(
-        Confined::<String<2>, 0, 8>::try_from_iter(['€']),
-        Err(Error::CapacityExceeded { .. })
+        Confined::<String<2>, 0, 2>::try_from_iter(['€']),
+        Err(Error::Oversize { len: 3, max_len: 2 })
     ));
 }
 
 #[test]
 fn deque_ends_and_heap_priority_work_without_a_minimum() {
-    let mut deque = Confined::<Deque<u8, 2>, 0, 3>::new();
+    let mut deque = Confined::<Deque<u8, 2>, 0, 2>::new();
     assert_eq!(deque.push_front(2), Ok(()));
     assert_eq!(deque.push_back(3), Ok(()));
-    assert!(matches!(
+    assert_eq!(
         deque.push_front(1),
-        Err(Error::CapacityExceeded { .. })
-    ));
-    assert!(matches!(
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    );
+    assert_eq!(
         deque.push_back(4),
-        Err(Error::CapacityExceeded { .. })
-    ));
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    );
     assert_eq!(deque.pop_front(), Some(2));
     assert_eq!(deque.pop_back(), Some(3));
     assert_eq!(deque.pop_front(), None);
@@ -174,13 +174,10 @@ fn set_duplicates_succeed_at_both_limits_and_removal_checks_minimum() {
     assert_eq!(set.remove(&1), Err(Error::Undersize { len: 1, min_len: 1 }));
     assert_eq!(set.remove(&3), Ok(false));
 
-    let mut native = Confined::<IndexSet<u8, Hasher, 2>, 0, 3>::try_from_iter([1, 2]).unwrap();
-    assert_eq!(native.extend([2, 1]), Ok(()));
-    assert!(matches!(
-        native.push(3),
-        Err(Error::CapacityExceeded { .. })
-    ));
-    assert_eq!(native.len(), 2);
+    let mut tighter = Confined::<IndexSet<u8, Hasher, 4>, 0, 2>::try_from_iter([1, 2]).unwrap();
+    assert_eq!(tighter.extend([2, 1]), Ok(()));
+    assert_eq!(tighter.push(3), Err(Error::Oversize { len: 2, max_len: 2 }));
+    assert_eq!(tighter.len(), 2);
 }
 
 fn map_without_entries<C: ItemLen + CollectionMap<Key = u8, Value = u8>>(
@@ -215,25 +212,25 @@ fn map_without_entries<C: ItemLen + CollectionMap<Key = u8, Value = u8>>(
     assert_eq!(map.get(&1), Some(&13));
 }
 
-fn native_map_capacity<C: ItemLen + CollectionMap<Key = u8, Value = u8>>(
-    map: &mut Confined<C, 0, 3>,
+fn map_at_full_capacity<C: ItemLen + CollectionMap<Key = u8, Value = u8>>(
+    map: &mut Confined<C, 0, 2>,
 ) {
     assert_eq!(map.extend([(1, 10), (2, 20)]), Ok(()));
     assert_eq!(map.insert(2, 21), Ok(Some(20)));
     assert_eq!(map.push((2, 22)), Ok(()));
     assert_eq!(map.extend([(1, 11), (2, 23)]), Ok(()));
-    assert!(matches!(
+    assert_eq!(
         map.insert(3, 30),
-        Err(Error::CapacityExceeded { .. })
-    ));
-    assert!(matches!(
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    );
+    assert_eq!(
         map.push((3, 30)),
-        Err(Error::CapacityExceeded { .. })
-    ));
-    assert!(matches!(
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    );
+    assert_eq!(
         map.extend([(3, 30)]),
-        Err(Error::CapacityExceeded { .. })
-    ));
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    );
     assert_eq!(map.len(), 2);
     assert_eq!(map.get(&1), Some(&11));
     assert_eq!(map.get(&2), Some(&23));
@@ -263,18 +260,21 @@ fn linear_and_index_maps_do_not_need_entries_for_generic_operations() {
     indexed.insert(2, 20).unwrap();
     assert_eq!(indexed.remove(&2), Ok(Some(20)));
 
-    let mut linear = Confined::<_, 0, 3>::try_from(LinearMap::<u8, u8, 2>::new()).unwrap();
-    native_map_capacity(&mut linear);
-    let mut indexed = Confined::<IndexMap<u8, u8, Hasher, 2>, 0, 3>::new();
-    native_map_capacity(&mut indexed);
+    let mut linear = Confined::from(LinearMap::<u8, u8, 2>::new());
+    map_at_full_capacity(&mut linear);
+    let mut indexed = Confined::<IndexMap<u8, u8, Hasher, 2>, 0, 2>::new();
+    map_at_full_capacity(&mut indexed);
 }
 
 #[test]
-fn index_map_entries_check_native_capacity_before_insertion() {
-    let mut map = Confined::<IndexMap<u8, u8, Hasher, 2>, 0, 3>::new();
+fn index_map_entries_check_bounds_before_insertion() {
+    let mut map = Confined::<IndexMap<u8, u8, Hasher, 2>, 0, 2>::new();
     assert_eq!(*map.entry(1).unwrap().or_insert(10), 10);
     assert_eq!(*map.entry(2).unwrap().or_insert_with(|| 20), 20);
-    assert!(matches!(map.entry(3), Err(Error::CapacityExceeded { .. })));
+    assert!(matches!(
+        map.entry(3),
+        Err(Error::Oversize { len: 2, max_len: 2 })
+    ));
     assert_eq!(
         *map.entry(2).unwrap().and_modify(|v| *v += 1).or_default(),
         21
@@ -291,35 +291,34 @@ fn index_map_entries_check_native_capacity_before_insertion() {
 }
 
 #[test]
-fn reservations_check_confinement_before_native_capacity() {
-    let mut vec = Confined::<Vec<u8, 2>, 0, 3>::new();
+fn reservations_check_confinement_allowance() {
+    let mut vec = Confined::<Vec<u8, 4>, 0, 2>::new();
     assert_eq!(vec.try_reserve(2), Ok(()));
-    assert!(matches!(
+    assert_eq!(
         vec.try_reserve(3),
-        Err(Error::CapacityExceeded { .. })
-    ));
-    assert!(matches!(vec.try_reserve(4), Err(Error::Oversize { .. })));
+        Err(Error::Oversize { len: 0, max_len: 2 })
+    );
     vec.push(1).unwrap();
     assert_eq!(vec.try_reserve(1), Ok(()));
-    assert!(matches!(
+    assert_eq!(
         vec.try_reserve(2),
-        Err(Error::CapacityExceeded { .. })
-    ));
-    assert!(matches!(
+        Err(Error::Oversize { len: 1, max_len: 2 })
+    );
+    assert_eq!(
         vec.try_reserve(usize::MAX),
-        Err(Error::Oversize { .. })
-    ));
+        Err(Error::Oversize { len: 1, max_len: 2 })
+    );
     assert_eq!(vec.as_slice(), &[1]);
 }
 
 #[test]
 fn ascii_bounds_charset_and_capacity_are_independent() {
     use confined::{
-        Alpha, AlphaNum, AsciiGraphic, ConfinedAsciiError, ConfinedHeaplessAscii,
+        Alpha, AlphaNum, AsciiGraphic, ConfinedAsciiError, ConfinedHeaplessAscii, HeaplessAscii,
         NonEmptyHeaplessAscii, astr,
     };
 
-    type Tag = ConfinedHeaplessAscii<8, 2, 4, Alpha, AlphaNum, u8>;
+    type Tag = Confined<confined::ascii::HeaplessAscii<8, Alpha, AlphaNum, u8>, 2, 4>;
     let tag = Tag::try_from_ascii_str(astr!("A123", Alpha, AlphaNum)).unwrap();
     assert_eq!(tag.as_str(), "A123");
     assert!(matches!(
@@ -345,11 +344,12 @@ fn ascii_bounds_charset_and_capacity_are_independent() {
         Err(ConfinedAsciiError::Ascii(_))
     ));
 
-    type Small = ConfinedHeaplessAscii<2, 0, 3, AsciiGraphic>;
+    type Small = HeaplessAscii<2, AsciiGraphic>;
     assert_eq!(
         Small::try_from_str("abc"),
-        Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
-            len: 2
+        Err(ConfinedAsciiError::Confinement(Error::Oversize {
+            len: 3,
+            max_len: 2
         }))
     );
     let mut key = Small::new();
@@ -357,11 +357,15 @@ fn ascii_bounds_charset_and_capacity_are_independent() {
     key.push(AsciiGraphic::b).unwrap();
     assert_eq!(
         key.push(AsciiGraphic::c),
-        Err(Error::CapacityExceeded { len: 2 })
+        Err(Error::Oversize { len: 2, max_len: 2 })
     );
     assert_eq!(key, "ab");
     key.clear();
     assert!(key.is_empty());
+
+    type Bounded = ConfinedHeaplessAscii<2, 4, Alpha, AlphaNum, u8>;
+    let bounded = Bounded::try_from_str("A1").unwrap();
+    assert_eq!(bounded.len_u8(), 2);
 
     type Name = NonEmptyHeaplessAscii<3, AsciiGraphic>;
     assert!(Name::try_from_str("").is_err());
@@ -378,7 +382,7 @@ fn ascii_bounds_charset_and_capacity_are_independent() {
 fn heapless_ascii_serde_checks_characters_and_both_bounds() {
     use confined::{AsciiGraphic, ConfinedHeaplessAscii};
 
-    type Key = ConfinedHeaplessAscii<8, 1, 3, AsciiGraphic>;
+    type Key = ConfinedHeaplessAscii<1, 3, AsciiGraphic>;
     let key: Key = serde_json::from_str(r#""c++""#).unwrap();
     assert_eq!(serde_json::to_string(&key).unwrap(), r#""c++""#);
     for bad in [r#""""#, r#""a b""#, r#""abcd""#] {
@@ -393,7 +397,7 @@ fn heapless_ascii_inputs_share_bounds_and_borrowed_key_semantics() {
 
     use confined::{AsciiGraphic, ConfinedAsciiError, ConfinedHeaplessAscii, astr};
 
-    type Key = ConfinedHeaplessAscii<3, 1, 4, AsciiGraphic, AsciiGraphic, u8>;
+    type Key = ConfinedHeaplessAscii<1, 3, AsciiGraphic, AsciiGraphic, u8>;
     let text = "a+b";
     let key: Key = text.try_into().unwrap();
     let raw: Key = text.as_bytes().try_into().unwrap();
@@ -411,19 +415,13 @@ fn heapless_ascii_inputs_share_bounds_and_borrowed_key_semantics() {
 
     assert_eq!(
         Key::try_from_ascii_str(astr!("abcd", AsciiGraphic)),
-        Err(Error::CapacityExceeded { len: 3 })
+        Err(Error::Oversize { len: 4, max_len: 3 })
     );
     assert_eq!(
         Key::try_from_bytes(b"abcd"),
-        Err(ConfinedAsciiError::Confinement(Error::CapacityExceeded {
-            len: 3
-        }))
-    );
-    assert_eq!(
-        Key::try_from_bytes(b"abcde"),
         Err(ConfinedAsciiError::Confinement(Error::Oversize {
-            len: 5,
-            max_len: 4
+            len: 4,
+            max_len: 3
         }))
     );
     let err = Key::try_from_bytes(b"x\xff").unwrap_err();

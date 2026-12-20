@@ -135,6 +135,12 @@ pub trait ItemLen: CollectionBase + Sized {
     /// the item.
     const MAX_ITEM_LEN: usize = 1;
 
+    /// Compile-time storage ceiling, or [`usize::MAX`] for dynamically growing
+    /// collections.
+    ///
+    /// [`Confined`] requires `MAX_LEN <= MAX_CAPACITY` at build time.
+    const MAX_CAPACITY: usize = usize::MAX;
+
     /// Returns the length used by confinement.
     fn confined_len(&self) -> usize {
         self.item_count()
@@ -172,6 +178,8 @@ pub(crate) mod sealed {
     use super::ItemLen;
 
     pub(crate) trait Confinement: Sized {
+        const MAX_CAPACITY: usize = usize::MAX;
+
         /// Use the inner representation directly for types used as plain string
         /// keys.
         #[cfg(feature = "serde")]
@@ -182,6 +190,8 @@ pub(crate) mod sealed {
     }
 
     impl<C: ItemLen> Confinement for C {
+        const MAX_CAPACITY: usize = C::MAX_CAPACITY;
+
         #[inline]
         fn confined_len(&self) -> usize {
             ItemLen::confined_len(self)
@@ -510,12 +520,25 @@ impl<C, const MIN_LEN: usize, const MAX_LEN: usize> Confined<C, MIN_LEN, MAX_LEN
 where
     C: sealed::Confinement,
 {
+    pub(crate) const fn assert_bounds() {
+        const {
+            assert!(
+                MIN_LEN <= MAX_LEN,
+                "the lower bound of the confinement exceeds its upper bound"
+            );
+            assert!(
+                MAX_LEN <= C::MAX_CAPACITY,
+                "the upper bound of the confinement exceeds the collection capacity"
+            );
+        }
+    }
+
     pub(crate) fn does_fit_confinement(col: &C) -> Result<(), Error> {
         Self::check_len(col.confined_len())
     }
 
     pub(crate) fn check_len(len: usize) -> Result<(), Error> {
-        const { assert!(MIN_LEN <= MAX_LEN, "invalid confinement bounds") };
+        Self::assert_bounds();
         (len >= MIN_LEN).ok_or(Error::Undersize {
             len,
             min_len: MIN_LEN,
@@ -576,8 +599,9 @@ where
     /// Tries to construct a confinement over a collection. Fails if the number
     /// of items in the collection exceeds one of the confinement bounds.
     ///
-    /// A confinement which lower bound exceeds the upper bound can't hold any
-    /// collection, so the use of such a type fails to build. The failure is
+    /// A confinement whose lower bound exceeds its upper bound, or whose upper
+    /// bound exceeds [`ItemLen::MAX_CAPACITY`], can't hold all permitted
+    /// lengths, so the use of such a type fails to build. The failure is
     /// reported by `cargo build` and `cargo test`, but not by `cargo check`.
     ///
     /// ```
@@ -594,15 +618,27 @@ where
     /// let vec = Confined::<Vec<u8>, 5, 2>::try_from(vec![1, 2, 3]);
     /// assert!(vec.is_ok());
     /// ```
+    ///
+    /// ```compile_fail,E0080
+    /// # use collections::CollectionBase;
+    /// # use confined::{Confined, ItemLen};
+    /// # #[derive(Default)]
+    /// # struct Pair;
+    /// # impl CollectionBase for Pair {
+    /// #     type Item = u8;
+    /// #     fn item_count(&self) -> usize { 0 }
+    /// #     fn push(&mut self, _: u8) {}
+    /// #     fn clear(&mut self) {}
+    /// # }
+    /// # impl ItemLen for Pair {
+    /// #     const MAX_CAPACITY: usize = 2;
+    /// # }
+    /// let _ = Confined::<Pair, 0, 3>::try_from(Pair);
+    /// ```
     // We can't use `impl TryFrom` due to the conflict with core library blanked
     // implementation
     pub fn try_from(col: C) -> Result<Self, Error> {
-        const {
-            assert!(
-                MIN_LEN <= MAX_LEN,
-                "the lower bound of the confinement exceeds its upper bound"
-            )
-        };
+        Self::assert_bounds();
         Self::does_fit_confinement(&col)?;
         Ok(Self(col))
     }
@@ -632,9 +668,28 @@ where
     /// let wide: Confined<Vec<u8>, 2, 255> = narrow.widen();
     /// assert_eq!(wide.len_u8(), 2);
     /// ```
+    ///
+    /// ```compile_fail,E0080
+    /// # use collections::CollectionBase;
+    /// # use confined::{Confined, ItemLen};
+    /// # #[derive(Default)]
+    /// # struct Pair;
+    /// # impl CollectionBase for Pair {
+    /// #     type Item = u8;
+    /// #     fn item_count(&self) -> usize { 0 }
+    /// #     fn push(&mut self, _: u8) {}
+    /// #     fn clear(&mut self) {}
+    /// # }
+    /// # impl ItemLen for Pair {
+    /// #     const MAX_CAPACITY: usize = 2;
+    /// # }
+    /// let narrow = Confined::<Pair, 0, 1>::try_from(Pair).unwrap();
+    /// let _: Confined<Pair, 0, 3> = narrow.widen();
+    /// ```
     pub fn widen<const MIN_LEN2: usize, const MAX_LEN2: usize>(
         self,
     ) -> Confined<C, MIN_LEN2, MAX_LEN2> {
+        Confined::<C, MIN_LEN2, MAX_LEN2>::assert_bounds();
         const {
             assert!(
                 MIN_LEN2 <= MIN_LEN && MAX_LEN <= MAX_LEN2,
@@ -761,6 +816,7 @@ where
         I: IntoIterator,
         C: sealed::ConfinementGrow<I::Item>,
     {
+        Self::assert_bounds();
         for item in iter {
             let len = col.confined_len();
             let growth = col.elem_growth(&item);

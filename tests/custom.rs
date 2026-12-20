@@ -238,6 +238,11 @@ mod hooks {
     }
 
     #[test]
+    fn capacity_is_unbounded_by_default() {
+        assert_eq!(Stack::MAX_CAPACITY, usize::MAX);
+    }
+
+    #[test]
     fn item_adds_one_by_default() {
         assert_eq!(Stack::item_len(&7), 1);
     }

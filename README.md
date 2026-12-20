@@ -91,9 +91,9 @@ two different limits give two different types. The number of elements is only
 known at run time, so the actual check happens at run time: on construction and
 in every size-changing method. A violation is returned as an
 [`Error`](#errors). Constructors named `*_checked` or `*_checked_in` panic
-instead. Convenience constructors such as `with()` can also panic when the
-underlying fixed capacity is insufficient; infallible allocation can abort
-on out-of-memory conditions.
+instead. Convenience constructors such as `with()` can also panic when a
+collection without a compile-time capacity limit refuses the item at run time;
+infallible allocation can abort on out-of-memory conditions.
 
 The compiler contributes three things.
 
@@ -128,13 +128,13 @@ unsafe.
 | Function                                          | The build fails unless                                  |
 |---------------------------------------------------|---------------------------------------------------------|
 | `from_array([T; N])` on `Vec`                     | `MIN_LEN <= N` and `N <= MAX_LEN`                       |
-| `widen::<MIN2, MAX2>()`                           | `MIN2 <= MIN_LEN` and `MAX_LEN <= MAX2`                 |
-| `with(item)`, `with_in(item, allocator)`          | `MIN_LEN <= 1 <= MAX_LEN` and `MAX_LEN >= MAX_ITEM_LEN` |
-| `with_key_value(k, v)`                            | `MIN_LEN <= 1 <= MAX_LEN`                               |
+| `widen::<MIN2, MAX2>()`                           | `MIN2 <= MIN_LEN`, `MAX_LEN <= MAX2` and `MAX2 <= MAX_CAPACITY` |
+| `with(item)`, `with_in(item, allocator)`          | `MIN_LEN <= 1 <= MAX_LEN <= MAX_CAPACITY` and `MAX_LEN >= MAX_ITEM_LEN` |
+| `with_key_value(k, v)`                            | `MIN_LEN <= 1 <= MAX_LEN <= MAX_CAPACITY`               |
 | `first()`, `last()`, `first_mut()`, `last_mut()`, `set_first()`, `set_last()`, `last_ascii()` | `MIN_LEN > 0`                                           |
 | `tiny_ascii!`, `small_ascii!`, `medium_ascii!`, `confined_ascii!` | `MIN_LEN <= lit.len() <= MAX_LEN` and charset validity  |
 | `len_u8()`, `len_u16()`, `len_u24()`, `len_u32()` | `MAX_LEN` does not exceed the return type's maximum     |
-| `try_from` and the constructors built on it       | `MIN_LEN <= MAX_LEN`                                    |
+| `try_from` and the constructors built on it       | `MIN_LEN <= MAX_LEN <= MAX_CAPACITY`                    |
 
 For example, `Confined::<Vec<u8>, 1, 0>::with(7)` stops the build with the
 message "the number of items is outside of the confinement bounds". These
@@ -442,40 +442,52 @@ cannot empty a non-empty confinement. Heaps require `T: Ord`.
 
 Enable `heapless` with default features disabled for allocator-free
 `heapless::Vec<T, N, L>`, `String<N, L>`, `Deque`, `BinaryHeap`, `IndexSet`,
-`IndexMap` and `LinearMap`. Both the confinement bounds and native capacity
-apply. Checked `push`, `extend`, `insert` and `entry` operations report
-`Error::CapacityExceeded { len }` instead of panicking when native capacity
-runs out, even if `MAX_LEN` would allow another item.
+`IndexMap`, `LinearMap` and inline `ascii::HeaplessAscii<N, C, Rest, L>`.
+Fixed-capacity collections declare `ItemLen::MAX_CAPACITY = N`, so any
+confinement with `MAX_LEN > N` fails to build (`MIN_LEN <= MAX_LEN <= N`).
+Checked growth and removal report `Error::Oversize` and `Error::Undersize`
+without panicking.
 
 ```rust
 # #[cfg(feature = "heapless")]
 # {
-use confined::{Error, HeaplessVec};
+use confined::{ConfinedHeaplessVec, Error, HeaplessVec};
 
-let mut samples = HeaplessVec::<u8, 2, 0, 3 >::new();
-samples.extend([10, 20]) ?;
-assert!(matches!(samples.push(30), Err(Error::CapacityExceeded { .. })));
-assert_eq!(samples.len(), 2);
+let mut samples = HeaplessVec::<u8, 2>::new();
+samples.extend([10, 20])?;
+assert_eq!(samples.push(30), Err(Error::Oversize { len: 2, max_len: 2 }));
+assert_eq!(samples.len_u8(), 2);
+
+let signers = ConfinedHeaplessVec::<&str, 1, 3>::with("alice");
+assert_eq!(*signers.first(), "alice");
 # }
 Ok::<(), confined::Error>(())
 ```
 
-The aliases keep native capacity separate from confinement limits:
+The fixed-capacity aliases bind inline storage capacity to `MAX`, providing
+`Heapless*` (`0..=MAX`), `NonEmptyHeapless*` (`1..=MAX`) and
+`ConfinedHeapless*` (`MIN..=MAX`) in monotonic `(MIN, MAX)` order:
 
-| Alias               | Parameters                                       |
-|---------------------|--------------------------------------------------|
-| `HeaplessVec`       | `<T, CAP, MIN = 0, MAX = usize::MAX, L = usize>` |
-| `HeaplessString`    | `<CAP, MIN = 0, MAX = usize::MAX, L = usize>`    |
-| `HeaplessDeque`     | `<T, CAP, MIN = 0, MAX = usize::MAX>`            |
-| `HeaplessHeap`      | `<T, K, CAP, MIN = 0, MAX = usize::MAX>`         |
-| `HeaplessIndexSet`  | `<T, S, CAP, MIN = 0, MAX = usize::MAX>`         |
-| `HeaplessIndexMap`  | `<K, V, S, CAP, MIN = 0, MAX = usize::MAX>`      |
-| `HeaplessLinearMap` | `<K, V, CAP, MIN = 0, MAX = usize::MAX>`         |
+| Family (`Heapless*` / `NonEmptyHeapless*` / `ConfinedHeapless*`) | Parameters (`0..=MAX` / `MIN..=MAX`) |
+|---|---|
+| `*Vec` | `<T, MAX, L = usize>` / `<T, MIN, MAX, L = usize>` |
+| `*Blob` | `<MAX, L = usize>` / `<MIN, MAX, L = usize>` |
+| `*String` | `<MAX, L = usize>` / `<MIN, MAX, L = usize>` |
+| `*Ascii` | `<MAX, C = AsciiChar, Rest = C, L = usize>` / `<MIN, MAX, C = AsciiChar, Rest = C, L = usize>` |
+| `*Deque` | `<T, MAX>` / `<T, MIN, MAX>` |
+| `*Heap` | `<T, MAX, K = Max>` / `<T, MIN, MAX, K = Max>` |
+| `*LinearMap` | `<K, V, MAX>` / `<K, V, MIN, MAX>` |
+| `HeaplessIndexSet`, `NonEmptyHeaplessIndexSet`, `TinyHeaplessIndexSet` | `<T, CAP, S = FnvBuildHasher>`, `<T, S = FnvBuildHasher>` (`0..=U8MAX` over `CAP = 256`) |
+| `HeaplessIndexMap`, `NonEmptyHeaplessIndexMap`, `TinyHeaplessIndexMap` | `<K, V, CAP, S = FnvBuildHasher>`, `<K, V, S = FnvBuildHasher>` (`0..=U8MAX` over `CAP = 256`) |
 
-`K` in `HeaplessHeap` selects the heap kind; `S` is the index collection's
-hasher. Convenience constructors such as `new()` and `with()` follow the
-underlying constructor's behavior; `with()` can panic if native capacity is
-too small. Use checked construction and mutation for fallible input paths.
+`K` in `*HeaplessHeap` defaults to `Max`; `S` in `*HeaplessIndex*` defaults to
+`FnvBuildHasher` (matching `heapless::index_map::FnvIndexMap` in `#![no_std]`).
+Because `heapless::IndexSet` and `heapless::IndexMap` require a power-of-two
+`CAP > 1`, arbitrary non-power-of-two bounds wrap the collection in `Confined`
+directly (for example, `Confined<heapless::index_map::FnvIndexMap<K, V, 8>, 1, 5>`),
+as does any buffer where `MAX < CAP` (such as zero-cost `.widen()` up to `CAP`).
+When `MIN_LEN = 0` and `MAX_LEN = CAP`, `From` wraps an existing unconfined
+fixed-capacity collection infallibly.
 
 ### Size constants, aliases and macros
 
@@ -687,11 +699,15 @@ root), providing `AsciiCharset`, `AsciiChar` (`0x00..=0x7F`), `AsciiPrintable`
 `AlphaNum*`), `AsciiStr<'a, C, Rest>`, and compile-time `astr!` even in
 allocator-free `#![no_std]` code.
 
-With `heapless`, `ConfinedHeaplessAscii<CAP, MIN, MAX, C, Rest, L>`
-stores up to `CAP` bytes inline. Use `NonEmptyHeaplessAscii<64, AsciiGraphic>`
-for a key of 1 to 64 visible ASCII characters. Both variants accept
-`try_from_str`, `try_from_bytes` and `try_from_ascii_str`. With `serde`
-they serialize as plain strings and can be used directly as map keys.
+With `heapless`, `HeaplessAscii<MAX, C, Rest, L>`,
+`NonEmptyHeaplessAscii<MAX, C, Rest, L>` and
+`ConfinedHeaplessAscii<MIN, MAX, C, Rest, L>` store up to `MAX` ASCII bytes
+inline (the unconfined type remains under `confined::ascii::HeaplessAscii` for
+explicit `Confined<ascii::HeaplessAscii<CAP, ...>, MIN, MAX>` with `MAX < CAP`).
+Use `NonEmptyHeaplessAscii<64, AsciiGraphic>` for a key of 1 to 64 visible
+ASCII characters. All variants accept `try_from_str`, `try_from_bytes` and
+`try_from_ascii_str`, and with `serde` they serialize as plain strings and can
+be used directly as map keys.
 
 With `alloc`, `Confined<AsciiString<C, Rest>, MIN, MAX>` (`TinyAscii`,
 `SmallAscii`, `MediumAscii`, `LargeAscii`, `ConfinedAscii`, `NonEmptyAscii`),
@@ -815,6 +831,7 @@ from `CollectionBase`; there is no `Access`, `ViaCollection` or
 | `confined_len(&self) -> usize`                  | Uses `item_count`; override when confinement units differ                                    |
 | `item_len(&Item) -> usize`                      | Returns `1`                                                                                  |
 | `MAX_ITEM_LEN`                                  | `1`; must bound the length contribution of one item                                          |
+| `MAX_CAPACITY`                                  | `usize::MAX`; compile-time storage ceiling checked against `MAX_LEN` at build time           |
 | `item_growth(&self, &Item) -> usize`            | Uses `item_len`; sets/maps return `0` for duplicates                                         |
 | `try_push(&mut self, Item) -> Result<(), Item>` | Uses infallible `CollectionBase::push`; capacity-backed implementations override it fallibly |
 | `prepare_entry(&mut self) -> Result<(), Error>` | Ensures native room before exposing an infallible entry insertion                            |
@@ -911,7 +928,9 @@ additional bounds (for example `CollectionMap`, `Index` or `Clone`):
 - **Fallible reservation is stricter.** `try_reserve` rejects an additional
   count beyond the remaining confinement allowance before asking the native
   collection for room. Capacity-backed checked growth reports native failure
-  as `CapacityExceeded`, including fixed-capacity heapless storage.
+  as `CapacityExceeded` when dynamic allocation or runtime storage is exhausted;
+  fixed-capacity `heapless` collections enforce `MAX_LEN <= MAX_CAPACITY` at
+  build time.
 - **A bound is not a resource budget.** Nested item sizes, hashing, iterator
   work and deserialization need their own limits; see [SECURITY.md](./SECURITY.md).
 
@@ -920,7 +939,8 @@ additional bounds (for example `CollectionMap`, `Index` or `Clone`):
 - **Not all allocation is fallible.** Trees and linked lists
   lack upstream fallible reservation and can abort on OOM. `Clone`, `From`,
   `Default` and explicit infallible constructors retain underlying behavior.
-  Fixed-capacity convenience construction can panic when capacity is too small.
+  Custom runtime-capacity collections without `ItemLen::MAX_CAPACITY` can panic
+  in `with()` when empty storage refuses an item.
   `FromHex` bounds decoding but retains infallible allocation because its
   upstream error type cannot represent allocation failure.
 - **Deserialization validates after construction.** The deserializer must

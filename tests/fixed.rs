@@ -19,23 +19,25 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
-//! Confined fixed-capacity collections of `heapless` (`src/fixed.rs`).
+//! Confined fixed-capacity collections of `heapless` (`src/fixed.rs` and
+//! `src/imp/fixed_ascii.rs`).
 //!
-//! Such a collection has two limits: the upper bound of the confinement,
-//! reported as [`Error::Oversize`], and the capacity of its storage, reported
-//! as [`Error::CapacityExceeded`]. Neither of them may cause a panic in a
-//! checked method. The storage of every collection below holds four items
-//! (eight bytes for the string).
+//! Fixed-capacity collections report their compile-time capacity via
+//! [`ItemLen::MAX_CAPACITY`](confined::ItemLen::MAX_CAPACITY), so bounds with
+//! `MAX_LEN > CAP` fail to build. Valid bounds (`MIN_LEN <= MAX_LEN <= CAP`)
+//! report violations as [`Error::Oversize`] and [`Error::Undersize`] without
+//! panicking. The storage of every collection below holds four items (eight
+//! bytes for the string).
 //!
-//! Each module covers one collection, and each test covers one case:
+//! Each module covers one collection or concern, and each test covers one case:
 //! `vec`, `string`, `deque`, `heap`, `index_set`, `index_map`, `linear_map`,
-//! `reservation`, `with` and `aliases`.
+//! `reservation`, `with`, `conversions` and `aliases`.
 
 #![cfg(feature = "heapless")]
 
 use std::hash::RandomState;
 
-use confined::{Confined, Error, heapless as fixed};
+use confined::{Confined, Error, ItemLen, heapless as fixed};
 
 mod vec {
     use super::*;
@@ -47,6 +49,11 @@ mod vec {
     }
 
     #[test]
+    fn max_capacity_matches_inline_storage() {
+        assert_eq!(<fixed::Vec<u8, 4> as ItemLen>::MAX_CAPACITY, 4);
+    }
+
+    #[test]
     fn push_adds_an_item_within_both_limits() {
         let mut bytes = bytes_of::<0, 3>(&[1, 2]);
         assert_eq!(bytes.push(3), Ok(()));
@@ -54,43 +61,51 @@ mod vec {
     }
 
     #[test]
-    fn push_is_refused_at_the_maximum() {
+    fn push_is_refused_at_a_tighter_maximum() {
         let mut bytes = bytes_of::<0, 2>(&[1, 2]);
         assert_eq!(bytes.push(3), Err(Error::Oversize { len: 2, max_len: 2 }));
         assert_eq!(bytes.as_slice(), [1, 2]);
     }
 
     #[test]
-    fn push_is_refused_by_a_full_storage() {
-        let mut bytes = bytes_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(bytes.push(5), Err(Error::CapacityExceeded { len: 4 }));
+    fn push_is_refused_when_full_storage_equals_maximum() {
+        let mut bytes = bytes_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(bytes.push(5), Err(Error::Oversize { len: 4, max_len: 4 }));
         assert_eq!(bytes.as_slice(), [1, 2, 3, 4]);
     }
 
     #[test]
     fn extend_keeps_the_items_which_fit_the_storage() {
-        let mut bytes = bytes_of::<0, 8>(&[1, 2]);
+        let mut bytes = bytes_of::<0, 4>(&[1, 2]);
         assert_eq!(
             bytes.extend([3, 4, 5, 6]),
-            Err(Error::CapacityExceeded { len: 4 })
+            Err(Error::Oversize { len: 4, max_len: 4 })
         );
         assert_eq!(bytes.as_slice(), [1, 2, 3, 4]);
     }
 
     #[test]
-    fn construction_reports_a_full_storage() {
+    fn construction_reports_oversize_at_full_storage() {
         assert_eq!(
-            Bytes::<0, 8>::try_from_iter([1, 2, 3, 4, 5]),
-            Err(Error::CapacityExceeded { len: 4 })
+            Bytes::<0, 4>::try_from_iter([1, 2, 3, 4, 5]),
+            Err(Error::Oversize { len: 5, max_len: 4 })
         );
     }
 
     #[test]
-    fn construction_reports_the_maximum_before_the_storage() {
+    fn construction_reports_a_tighter_maximum_before_the_storage() {
         assert_eq!(
             Bytes::<0, 2>::try_from_iter([1, 2, 3, 4, 5]),
             Err(Error::Oversize { len: 3, max_len: 2 })
         );
+    }
+
+    #[test]
+    fn widen_expands_bounds_up_to_inline_capacity() {
+        let narrow = bytes_of::<1, 2>(&[1, 2]);
+        let wide: Bytes<0, 4> = narrow.widen();
+        assert_eq!(wide.len_u8(), 2);
+        assert_eq!(wide.as_slice(), [1, 2]);
     }
 
     #[test]
@@ -159,7 +174,7 @@ mod string {
     }
 
     #[test]
-    fn push_counts_the_bytes_of_a_character_for_the_maximum() {
+    fn push_counts_the_bytes_of_a_character_for_a_tighter_maximum() {
         // One more character, but three more bytes.
         let mut text = text_of::<0, 4>("ab");
         assert_eq!(text.push('€'), Err(Error::Oversize { len: 2, max_len: 4 }));
@@ -167,18 +182,18 @@ mod string {
     }
 
     #[test]
-    fn push_counts_the_bytes_of_a_character_for_the_storage() {
-        let mut text = text_of::<0, 16>("abcdef");
-        assert_eq!(text.push('€'), Err(Error::CapacityExceeded { len: 6 }));
+    fn push_counts_the_bytes_of_a_character_at_full_capacity() {
+        let mut text = text_of::<0, 8>("abcdef");
+        assert_eq!(text.push('€'), Err(Error::Oversize { len: 6, max_len: 8 }));
         assert_eq!(text.as_str(), "abcdef");
     }
 
     #[test]
     fn push_fills_the_storage_exactly() {
-        let mut text = text_of::<0, 16>("abcde");
+        let mut text = text_of::<0, 8>("abcde");
         assert_eq!(text.push('€'), Ok(()));
         assert_eq!(text.len(), 8);
-        assert_eq!(text.push('!'), Err(Error::CapacityExceeded { len: 8 }));
+        assert_eq!(text.push('!'), Err(Error::Oversize { len: 8, max_len: 8 }));
     }
 
     #[test]
@@ -225,7 +240,7 @@ mod deque {
     }
 
     #[test]
-    fn push_front_is_refused_at_the_maximum() {
+    fn push_front_is_refused_at_a_tighter_maximum() {
         let mut queue = queue_of::<0, 2>(&[2, 3]);
         assert_eq!(
             queue.push_front(1),
@@ -235,9 +250,12 @@ mod deque {
     }
 
     #[test]
-    fn push_front_is_refused_by_a_full_storage() {
-        let mut queue = queue_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(queue.push_front(0), Err(Error::CapacityExceeded { len: 4 }));
+    fn push_front_is_refused_at_full_capacity() {
+        let mut queue = queue_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(
+            queue.push_front(0),
+            Err(Error::Oversize { len: 4, max_len: 4 })
+        );
         assert_eq!(items(&queue), [1, 2, 3, 4]);
     }
 
@@ -249,7 +267,7 @@ mod deque {
     }
 
     #[test]
-    fn push_back_is_refused_at_the_maximum() {
+    fn push_back_is_refused_at_a_tighter_maximum() {
         let mut queue = queue_of::<0, 2>(&[1, 2]);
         assert_eq!(
             queue.push_back(3),
@@ -259,9 +277,12 @@ mod deque {
     }
 
     #[test]
-    fn push_back_is_refused_by_a_full_storage() {
-        let mut queue = queue_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(queue.push_back(5), Err(Error::CapacityExceeded { len: 4 }));
+    fn push_back_is_refused_at_full_capacity() {
+        let mut queue = queue_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(
+            queue.push_back(5),
+            Err(Error::Oversize { len: 4, max_len: 4 })
+        );
         assert_eq!(items(&queue), [1, 2, 3, 4]);
     }
 
@@ -308,16 +329,16 @@ mod heap {
     }
 
     #[test]
-    fn push_is_refused_at_the_maximum() {
+    fn push_is_refused_at_a_tighter_maximum() {
         let mut heap = heap_of::<0, 2>(&[1, 3]);
         assert_eq!(heap.push(2), Err(Error::Oversize { len: 2, max_len: 2 }));
         assert_eq!(heap.len(), 2);
     }
 
     #[test]
-    fn push_is_refused_by_a_full_storage() {
-        let mut heap = heap_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(heap.push(5), Err(Error::CapacityExceeded { len: 4 }));
+    fn push_is_refused_at_full_capacity() {
+        let mut heap = heap_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(heap.push(5), Err(Error::Oversize { len: 4, max_len: 4 }));
         assert_eq!(heap.len(), 4);
         assert_eq!(heap.peek(), Some(&4));
     }
@@ -364,29 +385,29 @@ mod index_set {
     }
 
     #[test]
-    fn push_refuses_a_new_item_at_the_maximum() {
+    fn push_refuses_a_new_item_at_a_tighter_maximum() {
         let mut set = set_of::<0, 2>(&[1, 2]);
         assert_eq!(set.push(3), Err(Error::Oversize { len: 2, max_len: 2 }));
         assert_eq!(items(&set), [1, 2]);
     }
 
     #[test]
-    fn push_accepts_a_present_item_at_the_maximum() {
+    fn push_accepts_a_present_item_at_a_tighter_maximum() {
         let mut set = set_of::<0, 2>(&[1, 2]);
         assert_eq!(set.push(2), Ok(()));
         assert_eq!(items(&set), [1, 2]);
     }
 
     #[test]
-    fn push_refuses_a_new_item_when_the_storage_is_full() {
-        let mut set = set_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(set.push(5), Err(Error::CapacityExceeded { len: 4 }));
+    fn push_refuses_a_new_item_at_full_capacity() {
+        let mut set = set_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(set.push(5), Err(Error::Oversize { len: 4, max_len: 4 }));
         assert_eq!(items(&set), [1, 2, 3, 4]);
     }
 
     #[test]
-    fn push_accepts_a_present_item_when_the_storage_is_full() {
-        let mut set = set_of::<0, 8>(&[1, 2, 3, 4]);
+    fn push_accepts_a_present_item_at_full_capacity() {
+        let mut set = set_of::<0, 4>(&[1, 2, 3, 4]);
         assert_eq!(set.push(4), Ok(()));
         assert_eq!(items(&set), [1, 2, 3, 4]);
     }
@@ -445,14 +466,14 @@ mod index_map {
     }
 
     #[test]
-    fn insert_replaces_the_value_of_an_existing_key_at_the_maximum() {
+    fn insert_replaces_the_value_of_an_existing_key_at_a_tighter_maximum() {
         let mut map = map_of::<0, 2>(&[1, 2]);
         assert_eq!(map.insert(2, 'x'), Ok(Some('b')));
         assert_eq!(entries(&map), [(1, 'a'), (2, 'x')]);
     }
 
     #[test]
-    fn insert_refuses_a_new_key_at_the_maximum() {
+    fn insert_refuses_a_new_key_at_a_tighter_maximum() {
         let mut map = map_of::<0, 2>(&[1, 2]);
         assert_eq!(
             map.insert(3, 'c'),
@@ -462,23 +483,29 @@ mod index_map {
     }
 
     #[test]
-    fn insert_refuses_a_new_key_when_the_storage_is_full() {
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(map.insert(5, 'e'), Err(Error::CapacityExceeded { len: 4 }));
+    fn insert_refuses_a_new_key_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(
+            map.insert(5, 'e'),
+            Err(Error::Oversize { len: 4, max_len: 4 })
+        );
         assert_eq!(map.len(), 4);
     }
 
     #[test]
-    fn insert_replaces_the_value_of_an_existing_key_when_the_storage_is_full() {
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
+    fn insert_replaces_the_value_of_an_existing_key_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
         assert_eq!(map.insert(4, 'x'), Ok(Some('d')));
         assert_eq!(map.get(&4), Some(&'x'));
     }
 
     #[test]
-    fn push_refuses_a_new_key_when_the_storage_is_full() {
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(map.push((5, 'e')), Err(Error::CapacityExceeded { len: 4 }));
+    fn push_refuses_a_new_key_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(
+            map.push((5, 'e')),
+            Err(Error::Oversize { len: 4, max_len: 4 })
+        );
         assert_eq!(map.len(), 4);
     }
 
@@ -490,7 +517,7 @@ mod index_map {
     }
 
     #[test]
-    fn vacant_entry_is_refused_at_the_maximum() {
+    fn vacant_entry_is_refused_at_a_tighter_maximum() {
         let mut map = map_of::<0, 2>(&[1, 2]);
         assert_eq!(
             map.entry(3).err(),
@@ -499,16 +526,18 @@ mod index_map {
     }
 
     #[test]
-    fn vacant_entry_is_refused_when_the_storage_is_full() {
-        // The entry itself would panic on the insertion.
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(map.entry(5).err(), Some(Error::CapacityExceeded { len: 4 }));
+    fn vacant_entry_is_refused_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(
+            map.entry(5).err(),
+            Some(Error::Oversize { len: 4, max_len: 4 })
+        );
         assert_eq!(map.len(), 4);
     }
 
     #[test]
-    fn occupied_entry_is_given_out_when_the_storage_is_full() {
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
+    fn occupied_entry_is_given_out_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
         *map.entry(4).unwrap().or_insert('x') = 'y';
         assert_eq!(map.get(&4), Some(&'y'));
     }
@@ -584,7 +613,7 @@ mod linear_map {
     }
 
     #[test]
-    fn insert_replaces_the_value_of_an_existing_key_at_the_maximum() {
+    fn insert_replaces_the_value_of_an_existing_key_at_a_tighter_maximum() {
         let mut map = map_of::<0, 2>(&[1, 2]);
         assert_eq!(map.insert(2, 'x'), Ok(Some('b')));
         assert_eq!(map.get(&2), Some(&'x'));
@@ -592,7 +621,7 @@ mod linear_map {
     }
 
     #[test]
-    fn insert_refuses_a_new_key_at_the_maximum() {
+    fn insert_refuses_a_new_key_at_a_tighter_maximum() {
         let mut map = map_of::<0, 2>(&[1, 2]);
         assert_eq!(
             map.insert(3, 'c'),
@@ -602,15 +631,18 @@ mod linear_map {
     }
 
     #[test]
-    fn insert_refuses_a_new_key_when_the_storage_is_full() {
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
-        assert_eq!(map.insert(5, 'e'), Err(Error::CapacityExceeded { len: 4 }));
+    fn insert_refuses_a_new_key_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
+        assert_eq!(
+            map.insert(5, 'e'),
+            Err(Error::Oversize { len: 4, max_len: 4 })
+        );
         assert_eq!(map.len(), 4);
     }
 
     #[test]
-    fn insert_replaces_the_value_of_an_existing_key_when_the_storage_is_full() {
-        let mut map = map_of::<0, 8>(&[1, 2, 3, 4]);
+    fn insert_replaces_the_value_of_an_existing_key_at_full_capacity() {
+        let mut map = map_of::<0, 4>(&[1, 2, 3, 4]);
         assert_eq!(map.insert(4, 'x'), Ok(Some('d')));
         assert_eq!(map.get(&4), Some(&'x'));
     }
@@ -644,12 +676,12 @@ mod reservation {
 
     #[test]
     fn room_within_both_limits_is_available() {
-        let mut bytes = Bytes::<8>::try_from_iter([1, 2]).unwrap();
+        let mut bytes = Bytes::<4>::try_from_iter([1, 2]).unwrap();
         assert_eq!(bytes.try_reserve(2), Ok(()));
     }
 
     #[test]
-    fn room_above_the_allowance_is_refused_first() {
+    fn room_above_a_tighter_allowance_is_refused() {
         let mut bytes = Bytes::<3>::try_from_iter([1, 2]).unwrap();
         assert_eq!(
             bytes.try_reserve(2),
@@ -658,31 +690,32 @@ mod reservation {
     }
 
     #[test]
-    fn room_above_the_storage_is_refused() {
-        let mut bytes = Bytes::<8>::try_from_iter([1, 2]).unwrap();
+    fn room_above_full_capacity_is_refused_as_oversize() {
+        let mut bytes = Bytes::<4>::try_from_iter([1, 2]).unwrap();
         assert_eq!(
             bytes.try_reserve(3),
-            Err(Error::CapacityExceeded { len: 2 })
+            Err(Error::Oversize { len: 2, max_len: 4 })
         );
     }
 
     #[test]
-    fn requested_capacity_is_checked_against_the_storage() {
+    fn requested_capacity_is_capped_at_the_maximum() {
+        assert!(Bytes::<2>::try_with_capacity(100).is_ok());
         assert!(Bytes::<4>::try_with_capacity(100).is_ok());
-        assert_eq!(
-            Bytes::<8>::try_with_capacity(100),
-            Err(Error::CapacityExceeded { len: 0 })
-        );
     }
 }
 
 mod with {
+    use confined::{NonEmptyHeaplessIndexMap, NonEmptyHeaplessLinearMap, NonEmptyHeaplessVec};
+
     use super::*;
 
     #[test]
     fn single_item_is_stored() {
         let bytes = Confined::<fixed::Vec<u8, 4>, 1, 1>::with(7);
         assert_eq!(bytes.as_slice(), [7]);
+        let alias = NonEmptyHeaplessVec::<u8, 4>::with(7);
+        assert_eq!(alias.as_slice(), [7]);
     }
 
     #[test]
@@ -692,9 +725,65 @@ mod with {
     }
 
     #[test]
-    #[should_panic(expected = "collection has no capacity")]
-    fn storage_without_room_is_a_panic() {
-        let _ = Confined::<fixed::Vec<u8, 0>, 0, 1>::with(7);
+    fn single_key_value_is_stored_in_fixed_maps() {
+        let linear = NonEmptyHeaplessLinearMap::<u8, char, 4>::with_key_value(1, 'a');
+        assert_eq!(linear.get(&1), Some(&'a'));
+        let indexed = NonEmptyHeaplessIndexMap::<u8, char, 4>::with_key_value(1, 'a');
+        assert_eq!(indexed.get(&1), Some(&'a'));
+    }
+}
+
+mod conversions {
+    use confined::{
+        AsciiGraphic, HeaplessAscii, HeaplessDeque, HeaplessHeap, HeaplessIndexMap,
+        HeaplessIndexSet, HeaplessLinearMap, HeaplessString, HeaplessVec,
+    };
+
+    use super::*;
+
+    #[test]
+    fn unconfined_collections_convert_infallibly_when_bounds_match_capacity() {
+        let mut raw_vec = fixed::Vec::<u8, 4>::new();
+        raw_vec.push(7).unwrap();
+        let vec = HeaplessVec::from(raw_vec);
+        assert_eq!(vec.as_slice(), [7]);
+
+        let mut raw_str = fixed::String::<8>::new();
+        raw_str.push_str("a€").unwrap();
+        let text = HeaplessString::from(raw_str);
+        assert_eq!(text.as_str(), "a€");
+
+        let raw_ascii =
+            confined::ascii::HeaplessAscii::<8, AsciiGraphic>::try_from_str("c++").unwrap();
+        let ascii = HeaplessAscii::from(raw_ascii);
+        assert_eq!(ascii.as_str(), "c++");
+        let roundtrip: confined::ascii::HeaplessAscii<8, AsciiGraphic> = ascii.into();
+        assert_eq!(roundtrip.as_str(), "c++");
+
+        let mut raw_deque = fixed::Deque::<u8, 4>::new();
+        raw_deque.push_back(3).unwrap();
+        let deque = HeaplessDeque::from(raw_deque);
+        assert_eq!(deque.len(), 1);
+
+        let mut raw_heap = fixed::BinaryHeap::<u8, fixed::binary_heap::Max, 4>::new();
+        raw_heap.push(5).unwrap();
+        let heap = HeaplessHeap::from(raw_heap);
+        assert_eq!(heap.peek(), Some(&5));
+
+        let mut raw_set = fixed::index_set::FnvIndexSet::<u8, 4>::new();
+        raw_set.insert(9).unwrap();
+        let set = HeaplessIndexSet::from(raw_set);
+        assert!(set.contains(&9));
+
+        let mut raw_map = fixed::index_map::FnvIndexMap::<u8, char, 4>::new();
+        raw_map.insert(1, 'a').unwrap();
+        let map = HeaplessIndexMap::from(raw_map);
+        assert_eq!(map.get(&1), Some(&'a'));
+
+        let mut raw_linear = fixed::LinearMap::<u8, char, 4>::new();
+        raw_linear.insert(2, 'b').unwrap();
+        let linear = HeaplessLinearMap::from(raw_linear);
+        assert_eq!(linear.get(&2), Some(&'b'));
     }
 }
 
@@ -702,75 +791,144 @@ mod aliases {
     use std::marker::PhantomData;
 
     use confined::{
+        Alpha, AlphaNum, AsciiChar, ConfinedHeaplessAscii, ConfinedHeaplessBlob,
+        ConfinedHeaplessDeque, ConfinedHeaplessHeap, ConfinedHeaplessLinearMap,
+        ConfinedHeaplessString, ConfinedHeaplessVec, FnvBuildHasher, HeaplessAscii, HeaplessBlob,
         HeaplessDeque, HeaplessHeap, HeaplessIndexMap, HeaplessIndexSet, HeaplessLinearMap,
-        HeaplessString, HeaplessVec,
+        HeaplessString, HeaplessVec, NonEmptyHeaplessAscii, NonEmptyHeaplessBlob,
+        NonEmptyHeaplessDeque, NonEmptyHeaplessHeap, NonEmptyHeaplessIndexMap,
+        NonEmptyHeaplessIndexSet, NonEmptyHeaplessLinearMap, NonEmptyHeaplessString,
+        NonEmptyHeaplessVec, TinyHeaplessIndexMap, TinyHeaplessIndexSet, U8MAX,
     };
-    use fixed::binary_heap::Max;
+    use fixed::binary_heap::{Max, Min};
 
     use super::*;
 
     /// Builds only if both types are the same.
     fn same_type<T>(_: PhantomData<T>, _: PhantomData<T>) {}
 
-    const ANY: usize = usize::MAX;
+    macro_rules! assert_alias {
+        ($alias:ty = $target:ty) => {
+            same_type(PhantomData::<$alias>, PhantomData::<$target>)
+        };
+    }
 
     #[test]
-    fn aliases_default_to_the_widest_bounds() {
-        same_type(
-            PhantomData::<HeaplessVec<u8, 4>>,
-            PhantomData::<Confined<fixed::Vec<u8, 4>, 0, ANY>>,
+    fn vec_and_blob_aliases_bind_capacity_to_maximum() {
+        assert_alias!(HeaplessVec<u16, 4> = Confined<fixed::Vec<u16, 4>, 0, 4>);
+        assert_alias!(HeaplessVec<u16, 4, u8> = Confined<fixed::Vec<u16, 4, u8>, 0, 4>);
+        assert_alias!(NonEmptyHeaplessVec<u16, 4> = Confined<fixed::Vec<u16, 4>, 1, 4>);
+        assert_alias!(NonEmptyHeaplessVec<u16, 4, u8> = Confined<fixed::Vec<u16, 4, u8>, 1, 4>);
+        assert_alias!(ConfinedHeaplessVec<u16, 2, 4> = Confined<fixed::Vec<u16, 4>, 2, 4>);
+        assert_alias!(ConfinedHeaplessVec<u16, 2, 4, u8> = Confined<fixed::Vec<u16, 4, u8>, 2, 4>);
+
+        assert_alias!(HeaplessBlob<16> = Confined<fixed::Vec<u8, 16>, 0, 16>);
+        assert_alias!(HeaplessBlob<16, u8> = Confined<fixed::Vec<u8, 16, u8>, 0, 16>);
+        assert_alias!(NonEmptyHeaplessBlob<16> = Confined<fixed::Vec<u8, 16>, 1, 16>);
+        assert_alias!(NonEmptyHeaplessBlob<16, u8> = Confined<fixed::Vec<u8, 16, u8>, 1, 16>);
+        assert_alias!(ConfinedHeaplessBlob<2, 16> = Confined<fixed::Vec<u8, 16>, 2, 16>);
+        assert_alias!(ConfinedHeaplessBlob<2, 16, u8> = Confined<fixed::Vec<u8, 16, u8>, 2, 16>);
+    }
+
+    #[test]
+    fn string_and_ascii_aliases_bind_capacity_to_maximum() {
+        assert_alias!(HeaplessString<8> = Confined<fixed::String<8>, 0, 8>);
+        assert_alias!(HeaplessString<8, u8> = Confined<fixed::String<8, u8>, 0, 8>);
+        assert_alias!(NonEmptyHeaplessString<8> = Confined<fixed::String<8>, 1, 8>);
+        assert_alias!(NonEmptyHeaplessString<8, u8> = Confined<fixed::String<8, u8>, 1, 8>);
+        assert_alias!(ConfinedHeaplessString<2, 8> = Confined<fixed::String<8>, 2, 8>);
+        assert_alias!(ConfinedHeaplessString<2, 8, u8> = Confined<fixed::String<8, u8>, 2, 8>);
+
+        assert_alias!(
+            HeaplessAscii<8> = Confined<confined::ascii::HeaplessAscii<8, AsciiChar, AsciiChar>, 0, 8>
         );
-        same_type(
-            PhantomData::<HeaplessString<8>>,
-            PhantomData::<Confined<fixed::String<8>, 0, ANY>>,
+        assert_alias!(
+            NonEmptyHeaplessAscii<8> =
+                Confined<confined::ascii::HeaplessAscii<8, AsciiChar, AsciiChar>, 1, 8>
         );
-        same_type(
-            PhantomData::<HeaplessDeque<u8, 4>>,
-            PhantomData::<Confined<fixed::Deque<u8, 4>, 0, ANY>>,
+        assert_alias!(
+            ConfinedHeaplessAscii<2, 8> =
+                Confined<confined::ascii::HeaplessAscii<8, AsciiChar, AsciiChar>, 2, 8>
         );
-        same_type(
-            PhantomData::<HeaplessHeap<u8, Max, 4>>,
-            PhantomData::<Confined<fixed::BinaryHeap<u8, Max, 4>, 0, ANY>>,
-        );
-        same_type(
-            PhantomData::<HeaplessIndexSet<u8, RandomState, 4>>,
-            PhantomData::<Confined<fixed::IndexSet<u8, RandomState, 4>, 0, ANY>>,
-        );
-        same_type(
-            PhantomData::<HeaplessIndexMap<u8, char, RandomState, 4>>,
-            PhantomData::<Confined<fixed::IndexMap<u8, char, RandomState, 4>, 0, ANY>>,
-        );
-        same_type(
-            PhantomData::<HeaplessLinearMap<u8, char, 4>>,
-            PhantomData::<Confined<fixed::LinearMap<u8, char, 4>, 0, ANY>>,
+        assert_alias!(
+            ConfinedHeaplessAscii<2, 8, Alpha, AlphaNum, u8> =
+                Confined<confined::ascii::HeaplessAscii<8, Alpha, AlphaNum, u8>, 2, 8>
         );
     }
 
     #[test]
-    fn aliases_take_the_bounds_after_the_capacity() {
-        same_type(
-            PhantomData::<HeaplessVec<u8, 4, 1, 3>>,
-            PhantomData::<Confined<fixed::Vec<u8, 4>, 1, 3>>,
+    fn deque_heap_and_linear_map_aliases_bind_capacity_to_maximum() {
+        assert_alias!(HeaplessDeque<u8, 4> = Confined<fixed::Deque<u8, 4>, 0, 4>);
+        assert_alias!(NonEmptyHeaplessDeque<u8, 4> = Confined<fixed::Deque<u8, 4>, 1, 4>);
+        assert_alias!(ConfinedHeaplessDeque<u8, 2, 4> = Confined<fixed::Deque<u8, 4>, 2, 4>);
+
+        assert_alias!(HeaplessHeap<u8, 4> = Confined<fixed::BinaryHeap<u8, Max, 4>, 0, 4>);
+        assert_alias!(HeaplessHeap<u8, 4, Min> = Confined<fixed::BinaryHeap<u8, Min, 4>, 0, 4>);
+        assert_alias!(NonEmptyHeaplessHeap<u8, 4> = Confined<fixed::BinaryHeap<u8, Max, 4>, 1, 4>);
+        assert_alias!(
+            ConfinedHeaplessHeap<u8, 2, 4, Min> = Confined<fixed::BinaryHeap<u8, Min, 4>, 2, 4>
         );
-        same_type(
-            PhantomData::<HeaplessString<8, 1, 3>>,
-            PhantomData::<Confined<fixed::String<8>, 1, 3>>,
+
+        assert_alias!(HeaplessLinearMap<u8, char, 4> = Confined<fixed::LinearMap<u8, char, 4>, 0, 4>);
+        assert_alias!(
+            NonEmptyHeaplessLinearMap<u8, char, 4> =
+                Confined<fixed::LinearMap<u8, char, 4>, 1, 4>
         );
-        same_type(
-            PhantomData::<HeaplessLinearMap<u8, char, 4, 1, 3>>,
-            PhantomData::<Confined<fixed::LinearMap<u8, char, 4>, 1, 3>>,
+        assert_alias!(
+            ConfinedHeaplessLinearMap<u8, char, 2, 4> =
+                Confined<fixed::LinearMap<u8, char, 4>, 2, 4>
         );
     }
 
     #[test]
-    fn vector_and_string_aliases_take_the_length_type_last() {
-        same_type(
-            PhantomData::<HeaplessVec<u8, 4, 0, 3, u8>>,
-            PhantomData::<Confined<fixed::Vec<u8, 4, u8>, 0, 3>>,
+    fn index_aliases_default_to_fnv_and_support_tiny_u8_bounds() {
+        assert_alias!(
+            HeaplessIndexSet<u8, 4> = Confined<fixed::index_set::FnvIndexSet<u8, 4>, 0, 4>
         );
-        same_type(
-            PhantomData::<HeaplessString<8, 0, 3, u8>>,
-            PhantomData::<Confined<fixed::String<8, u8>, 0, 3>>,
+        assert_alias!(
+            NonEmptyHeaplessIndexSet<u8, 4> =
+                Confined<fixed::index_set::FnvIndexSet<u8, 4>, 1, 4>
         );
+        assert_alias!(
+            TinyHeaplessIndexSet<u8> =
+                Confined<fixed::IndexSet<u8, FnvBuildHasher, 256>, 0, U8MAX>
+        );
+        assert_alias!(
+            HeaplessIndexSet<u8, 4, RandomState> =
+                Confined<fixed::IndexSet<u8, RandomState, 4>, 0, 4>
+        );
+
+        assert_alias!(
+            HeaplessIndexMap<u8, char, 4> =
+                Confined<fixed::index_map::FnvIndexMap<u8, char, 4>, 0, 4>
+        );
+        assert_alias!(
+            NonEmptyHeaplessIndexMap<u8, char, 4> =
+                Confined<fixed::index_map::FnvIndexMap<u8, char, 4>, 1, 4>
+        );
+        assert_alias!(
+            TinyHeaplessIndexMap<u8, char> =
+                Confined<fixed::IndexMap<u8, char, FnvBuildHasher, 256>, 0, U8MAX>
+        );
+        assert_alias!(
+            HeaplessIndexMap<u8, char, 4, RandomState> =
+                Confined<fixed::IndexMap<u8, char, RandomState, 4>, 0, 4>
+        );
+    }
+
+    #[test]
+    fn aliases_within_u8_support_len_u8() {
+        let vec = HeaplessVec::<u8, 4>::try_from_iter([1, 2]).unwrap();
+        assert_eq!(vec.len_u8(), 2);
+        let blob = HeaplessBlob::<16>::try_from_iter([0xCA, 0xFE]).unwrap();
+        assert_eq!(blob.len_u8(), 2);
+        let text = HeaplessString::<8>::try_from_iter(['a', 'b']).unwrap();
+        assert_eq!(text.len_u8(), 2);
+        let ascii = HeaplessAscii::<8>::try_from_str("ok").unwrap();
+        assert_eq!(ascii.len_u8(), 2);
+        let set = TinyHeaplessIndexSet::<u8>::try_from_iter([1, 2, 3]).unwrap();
+        assert_eq!(set.len_u8(), 3);
+        let map = TinyHeaplessIndexMap::<u8, char>::try_from_iter([(1, 'a')]).unwrap();
+        assert_eq!(map.len_u8(), 1);
     }
 }

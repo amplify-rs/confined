@@ -26,7 +26,7 @@ resource limitations are documented in [SECURITY.md](./SECURITY.md).
 | The external `ascii` 1.1 crate is replaced by `amplify_ascii` 0.2.0 (`confined::ascii` and crate-root re-exports). `AsciiString<C = AsciiChar, Rest = C>` unifies unrestricted and character-set restricted ASCII strings under `alloc`; `ascii` is now a backwards-compatible alias for `alloc`, and `ascii-serde` is an alias for `ascii` + `serde`. | Import ASCII types from `confined` or `confined::ascii`; `alloc` + `serde` enables `AsciiString` serialization even in `no_std` and on Cortex-M0. |
 | `Error` adds `CapacityExceeded { len }` for native capacity/allocation failure.                                                                                                                                                             | Update exhaustive matches and distinguish native capacity failure from the confinement `Oversize` error.                                                                                                                                                       |
 | `with()`, `with_in()` and `with_key_value()` fail to build unless `MIN_LEN <= 1 <= MAX_LEN`. `with()` and `with_in()` also require `MAX_LEN >= MAX_ITEM_LEN` (`char::MAX_LEN_UTF8` for `String`).                                           | Construct a value with a valid length using `try_from` or `parse`.                                                                                                                                                                                             |
-| `try_from` and the constructors built on it fail to build for a type with `MIN_LEN > MAX_LEN`.                                                                                                                                              | Fix the limits. Such a type could never hold a value.                                                                                                                                                                                                          |
+| `try_from`, `widen` and the constructors built on `try_from` fail to build for a type with `MIN_LEN > MAX_LEN` or `MAX_LEN > ItemLen::MAX_CAPACITY`. | Fix the limits. Fixed-capacity collections (`heapless` and `ascii::HeaplessAscii`) enforce `MAX_LEN <= CAP` at build time. |
 | `BTreeMap::append` takes a source map with `MIN_LEN = 0` and has one const parameter instead of two.                                                                                                                                        | Release a source which has a lower bound, and confine it again with `MIN_LEN = 0`.                                                                                                                                                                             |
 | `BTreeMap::split_off` requires `K: Clone, V: Clone` and returns cloned entries.                                                                                                                                                             | This avoids Rust 1.100's panic-unsafe native split. Bounds are checked before copying or mutation; comparison/clone panics leave the source unchanged. See `SECURITY.md` for the memory tradeoff.                                                              |
 | The deprecated methods are removed.                                                                                                                                                                                                         | `from_collection_unsafe` → `from_checked`, `from_iter_unsafe` → `from_iter_checked`, `from_slice_unsafe` → `from_slice_checked`, `as_inner` → `as_unconfined`, `to_inner` → `to_unconfined`, `into_inner` and `unbox` → `release`, `push_from` → `push_front`. |
@@ -171,10 +171,15 @@ and `cargo test`, but not by `cargo check`.
   `Vec<T, N, L>`, `String<N, L>`, `Deque`, `BinaryHeap`, `IndexSet`, `IndexMap`
   and `LinearMap`. `IndexSet` has a direct checked `remove(&T)` returning
   `Result<bool, Error>`, but no `take` because upstream lacks `CollectionSet`.
-- Fixed-capacity aliases `HeaplessVec`, `HeaplessString`, `HeaplessDeque`,
-  `HeaplessHeap`, `HeaplessIndexSet`, `HeaplessIndexMap` and
-  `HeaplessLinearMap`, with separate native `CAP` and confinement `MIN` /
-  `MAX` parameters; vectors and strings also accept `L = usize`.
+- Fixed-capacity aliases binding inline storage capacity to `MAX`:
+  `Heapless*` (`0..=MAX`), `NonEmptyHeapless*` (`1..=MAX`) and
+  `ConfinedHeapless*` (`MIN..=MAX`) for `Vec`, `Blob`, `String`, `Ascii`,
+  `Deque`, `Heap` (defaulting `K = Max`) and `LinearMap`, plus
+  `HeaplessIndexSet`, `NonEmptyHeaplessIndexSet`, `TinyHeaplessIndexSet`,
+  `HeaplessIndexMap`, `NonEmptyHeaplessIndexMap` and `TinyHeaplessIndexMap`
+  (defaulting `S = FnvBuildHasher`), and infallible `From` conversions from
+  unconfined fixed-capacity collections when `MIN = 0` and `MAX = CAP`. Raw
+  `amplify_ascii::HeaplessAscii` remains under `confined::ascii::HeaplessAscii`.
 - `try_reserve(additional)` rejects requests beyond the remaining confinement
   allowance before fallible native reservation. `try_with_capacity(cap)` and
   `try_with_capacity_in(cap, allocator)` cap their reservation request at
@@ -187,12 +192,14 @@ and `cargo test`, but not by `cargo check`.
   `or_insert_with_key` method remains specific to `BTreeMap`, `HashMap`,
   `IndexMap` and `hashbrown::HashMap`.
 - `ItemLen` hooks: `confined_len` defaults to `item_count`; `item_len` and
-  `MAX_ITEM_LEN` default to one. `item_growth` defaults to `item_len`, with
-  zero growth for duplicate sets/maps. `try_push` defaults to infallible
-  `CollectionBase::push`; capacity-backed types override it fallibly.
-  `prepare_entry` ensures native room before exposing an infallible entry
-  insertion. UTF-8 strings use `CollectionBytes` for O(1) byte confinement,
-  rather than upstream's character-counting `item_count`.
+  `MAX_ITEM_LEN` default to one; `MAX_CAPACITY` defaults to `usize::MAX` and
+  bounds `MAX_LEN` at build time (`N` for fixed-capacity collections).
+  `item_growth` defaults to `item_len`, with zero growth for duplicate
+  sets/maps. `try_push` defaults to infallible `CollectionBase::push`;
+  capacity-backed types override it fallibly. `prepare_entry` ensures native
+  room before exposing an infallible entry insertion. UTF-8 strings use
+  `CollectionBytes` for O(1) byte confinement, rather than upstream's
+  character-counting `item_count`.
 - `FromStr` for confined `String` and `AsciiString`.
 - `ConfinedAsciiError` is exported from the crate root under the `alloc`
   feature; `AsciiError` and `InvalidAsciiChar` are exported unconditionally.
@@ -289,8 +296,8 @@ and `cargo test`, but not by `cargo check`.
   but not `take`.
 - Trees and linked lists lack fallible upstream reservation and may abort on
   OOM. `Clone`, `From`, `Default` and explicit infallible constructors follow
-  underlying behavior; fixed-capacity convenience constructors such as `with()`
-  can panic.
+  underlying behavior; custom collections without `ItemLen::MAX_CAPACITY` can
+  panic in `with()` when empty storage refuses an item.
 - Generic serde deserialization validates only after constructing the inner
   collection; configure resource limits in the deserializer.
 - Collection bounds do not bound iterator execution time, nested item sizes

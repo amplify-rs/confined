@@ -15,10 +15,12 @@ result or a statement about dependency advisories.
 - Confinement checks `MIN_LEN..=MAX_LEN`. UTF-8 strings are confined by bytes,
   not characters, using O(1) byte length. Other supported collections count
   items; an item's nested allocations are not bounded by the outer length.
-- Native capacity and confinement are separate limits. Checked growth of
-  fixed-capacity heapless storage returns `Error::CapacityExceeded { len }`
-  rather than panicking when the native storage is full. Checked `push`,
-  `extend`, `insert` and `entry` respect both limits.
+- Native capacity and confinement are checked together. Fixed-capacity
+  collections (`heapless` and `ascii::HeaplessAscii`) set
+  `ItemLen::MAX_CAPACITY = N`, enforcing `MAX_LEN <= N` at build time so
+  bound violations return `Error::Oversize` or `Error::Undersize` without
+  panicking; dynamic or runtime-capacity storage exhaustion returns
+  `Error::CapacityExceeded { len }`.
 - On supported reservable collections, `try_reserve(additional)` rejects a
   request exceeding the remaining confinement allowance before fallible
   native reservation. `try_with_capacity(cap)` and
@@ -41,8 +43,9 @@ reservation. Their growth may abort on OOM even through a checked confinement
 method. `Clone`, `From`, `Default` and explicit infallible constructors retain
 the behavior of the inner collection. Basic convenience constructors such as
 `new()` and `with()` are not general fallible resource APIs; `with()` can panic
-when fixed capacity is insufficient. Prefer checked construction and fallible
-reservation where available.
+when a collection without a compile-time `ItemLen::MAX_CAPACITY` refuses an
+item at run time. Prefer checked construction and fallible reservation where
+available.
 
 An item which a set already holds, and a key which a map already holds, add
 nothing, so checked `push`, `extend`, `insert` and `entry` handle them without
@@ -116,7 +119,8 @@ need not terminate. Iterator production itself can also be arbitrarily
 expensive. Impose item-processing budgets, timeouts or cancellation separately
 when input is untrusted.
 
-**Hashing can be adversarial.** Hashbrown's default hasher is not resistant to
+**Hashing can be adversarial.** Hashbrown's default hasher and `heapless`'s
+default 32-bit FNV hasher (`FnvBuildHasher`) are not resistant to
 hash-collision denial of service. For hostile keys, explicitly choose a
 keyed/randomized hasher designed for that threat model, with appropriate key
 generation. The same consideration applies to custom hashers used by

@@ -24,39 +24,59 @@ use alloc::{borrow::Cow, boxed::Box, string::String};
 use core::borrow::Borrow;
 use core::str::FromStr;
 
-use amplify_ascii::{AsciiChar, AsciiCharset, AsciiStr, HeaplessAscii, HeaplessAsciiError};
+use amplify_ascii::{
+    AsciiChar, AsciiCharset, AsciiStr, HeaplessAscii as RawHeaplessAscii, HeaplessAsciiError,
+};
 use heapless::LenType;
 
 use crate::base::sealed::{Confinement, ConfinementGrow};
-use crate::{Confined, ConfinedAsciiError, Error};
+use crate::{Confined, ConfinedAsciiError, Error, ONE, ZERO};
 
-/// An inline ASCII string with independent byte capacity and length bounds.
-/// `C` restricts the first character and `Rest` restricts all following
-/// characters.
+/// An inline [`crate::ascii::HeaplessAscii`] string confined to `0..=MAX`
+/// bytes, backed by inline storage of `MAX` bytes. `C` restricts the first
+/// character and `Rest` restricts all following characters.
+///
+/// For separate inline capacity and confinement bounds (`MAX < CAP`), wrap
+/// [`crate::ascii::HeaplessAscii`] in [`Confined`] directly. Bounds exceeding
+/// `CAP` fail to build:
+///
+/// ```compile_fail,E0080
+/// # use confined::Confined;
+/// # use confined::ascii::HeaplessAscii;
+/// let _ = Confined::<HeaplessAscii<2>, 0, 4>::try_from_str("ab");
+/// ```
+pub type HeaplessAscii<const MAX: usize, C = AsciiChar, Rest = C, L = usize> =
+    Confined<RawHeaplessAscii<MAX, C, Rest, L>, ZERO, MAX>;
+
+/// A non-empty inline [`crate::ascii::HeaplessAscii`] string confined to
+/// `1..=MAX` bytes, backed by inline storage of `MAX` bytes.
+pub type NonEmptyHeaplessAscii<const MAX: usize, C = AsciiChar, Rest = C, L = usize> =
+    Confined<RawHeaplessAscii<MAX, C, Rest, L>, ONE, MAX>;
+
+/// An inline [`crate::ascii::HeaplessAscii`] string confined to `MIN..=MAX`
+/// bytes, backed by inline storage of `MAX` bytes. `C` restricts the first
+/// character and `Rest` restricts all following characters.
 ///
 /// ```
 /// use confined::{AsciiGraphic, ConfinedHeaplessAscii};
-/// type Key = ConfinedHeaplessAscii<16, 1, 8, AsciiGraphic>;
+/// type Key = ConfinedHeaplessAscii<1, 8, AsciiGraphic>;
 /// assert!(Key::try_from_str("c++").is_ok());
 /// assert!(Key::try_from_str("a b").is_err());
 /// assert!(Key::try_from_str("123456789").is_err());
 /// ```
 pub type ConfinedHeaplessAscii<
-    const CAP: usize,
-    const MIN: usize = 0,
-    const MAX: usize = CAP,
+    const MIN: usize,
+    const MAX: usize,
     C = AsciiChar,
     Rest = C,
     L = usize,
-> = Confined<HeaplessAscii<CAP, C, Rest, L>, MIN, MAX>;
-
-/// A nonempty inline ASCII string of at most `CAP` bytes.
-pub type NonEmptyHeaplessAscii<const CAP: usize, C = AsciiChar, Rest = C, L = usize> =
-    ConfinedHeaplessAscii<CAP, 1, CAP, C, Rest, L>;
+> = Confined<RawHeaplessAscii<MAX, C, Rest, L>, MIN, MAX>;
 
 impl<const N: usize, C: AsciiCharset, R: AsciiCharset, L: LenType> Confinement
-    for HeaplessAscii<N, C, R, L>
+    for RawHeaplessAscii<N, C, R, L>
 {
+    const MAX_CAPACITY: usize = N;
+
     #[cfg(feature = "serde")]
     const SERDE_TRANSPARENT: bool = true;
 
@@ -68,7 +88,9 @@ impl<const N: usize, C: AsciiCharset, R: AsciiCharset, L: LenType> Confinement
     }
 }
 
-impl<const N: usize, C: AsciiCharset, L: LenType> ConfinementGrow<C> for HeaplessAscii<N, C, C, L> {
+impl<const N: usize, C: AsciiCharset, L: LenType> ConfinementGrow<C>
+    for RawHeaplessAscii<N, C, C, L>
+{
     const MAX_ELEM_LEN: usize = 1;
     fn elem_growth(&self, _: &C) -> usize {
         1
@@ -96,27 +118,37 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     /// Checks the byte length and character sets before copying into inline
     /// storage.
     pub fn try_from_str(s: &str) -> Result<Self, ConfinedAsciiError> {
         Self::check_len(s.len())?;
-        Ok(Self(HeaplessAscii::try_from_str(s)?))
+        Ok(Self(RawHeaplessAscii::try_from_str(s)?))
     }
 
     /// Checks raw bytes without requiring a UTF-8 conversion first.
     pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, ConfinedAsciiError> {
         Self::check_len(bytes.len())?;
-        Ok(Self(HeaplessAscii::try_from_bytes(bytes)?))
+        Ok(Self(RawHeaplessAscii::try_from_bytes(bytes)?))
     }
 
     /// Copies an already validated string after checking the length.
     pub fn try_from_ascii_str(s: AsciiStr<'_, C, R>) -> Result<Self, Error> {
         Self::check_len(s.len())?;
         Ok(Self(
-            HeaplessAscii::try_from_ascii_str(s).map_err(|_| Error::CapacityExceeded { len: N })?,
+            RawHeaplessAscii::try_from_ascii_str(s)
+                .map_err(|_| Error::CapacityExceeded { len: N })?,
         ))
+    }
+}
+
+impl<const N: usize, C: AsciiCharset, R: AsciiCharset, L: LenType>
+    From<RawHeaplessAscii<N, C, R, L>> for Confined<RawHeaplessAscii<N, C, R, L>, ZERO, N>
+{
+    #[inline]
+    fn from(value: RawHeaplessAscii<N, C, R, L>) -> Self {
+        Self(value)
     }
 }
 
@@ -127,7 +159,22 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> FromStr for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> From<Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>> for RawHeaplessAscii<N, C, R, L>
+{
+    #[inline]
+    fn from(value: Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>) -> Self {
+        value.0
+    }
+}
+
+impl<
+    const N: usize,
+    const MIN: usize,
+    const MAX: usize,
+    C: AsciiCharset,
+    R: AsciiCharset,
+    L: LenType,
+> FromStr for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Err = ConfinedAsciiError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -142,7 +189,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> TryFrom<&str> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> TryFrom<&str> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Error = ConfinedAsciiError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
@@ -157,7 +204,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> TryFrom<&[u8]> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> TryFrom<&[u8]> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Error = ConfinedAsciiError;
     fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
@@ -172,7 +219,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> TryFrom<AsciiStr<'_, C, R>> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> TryFrom<AsciiStr<'_, C, R>> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Error = Error;
     fn try_from(value: AsciiStr<'_, C, R>) -> Result<Self, Self::Error> {
@@ -188,7 +235,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> TryFrom<String> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> TryFrom<String> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Error = ConfinedAsciiError;
     fn try_from(value: String) -> Result<Self, Self::Error> {
@@ -204,7 +251,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> TryFrom<Box<str>> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> TryFrom<Box<str>> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Error = ConfinedAsciiError;
     fn try_from(value: Box<str>) -> Result<Self, Self::Error> {
@@ -220,7 +267,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> TryFrom<Cow<'_, str>> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> TryFrom<Cow<'_, str>> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     type Error = ConfinedAsciiError;
     fn try_from(value: Cow<'_, str>) -> Result<Self, Self::Error> {
@@ -236,9 +283,9 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> From<ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>> for String
+> From<Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>> for String
 {
-    fn from(value: ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>) -> Self {
+    fn from(value: Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>) -> Self {
         value.as_str().into()
     }
 }
@@ -251,9 +298,9 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> From<ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>> for Box<str>
+> From<Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>> for Box<str>
 {
-    fn from(value: ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>) -> Self {
+    fn from(value: Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>) -> Self {
         value.as_str().into()
     }
 }
@@ -265,7 +312,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> PartialEq<str> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> PartialEq<str> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     fn eq(&self, other: &str) -> bool {
         self.as_str() == other
@@ -279,7 +326,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> PartialEq<&str> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> PartialEq<&str> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     fn eq(&self, other: &&str) -> bool {
         self.as_str() == *other
@@ -293,7 +340,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> AsRef<str> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> AsRef<str> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     fn as_ref(&self) -> &str {
         self.as_str()
@@ -307,7 +354,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> AsRef<[u8]> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> AsRef<[u8]> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     fn as_ref(&self) -> &[u8] {
         self.as_bytes()
@@ -321,7 +368,7 @@ impl<
     C: AsciiCharset,
     R: AsciiCharset,
     L: LenType,
-> Borrow<str> for ConfinedHeaplessAscii<N, MIN, MAX, C, R, L>
+> Borrow<str> for Confined<RawHeaplessAscii<N, C, R, L>, MIN, MAX>
 {
     fn borrow(&self) -> &str {
         self.as_str()

@@ -75,6 +75,7 @@ dependencies = [
  "amplify_ascii",
  "amplify_num",
  "collections-traits",
+ "hash32",
  "heapless",
  "indexmap",
  "rand",

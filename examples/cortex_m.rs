@@ -24,24 +24,36 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-use confined::{HeaplessLinearMap, HeaplessString, HeaplessVec};
+use confined::{
+    AsciiGraphic, ConfinedHeaplessVec, HeaplessIndexMap, HeaplessString, NonEmptyHeaplessAscii,
+    NonEmptyHeaplessLinearMap,
+};
 
 fn exercise() {
-    let mut values = HeaplessVec::<u8, 4, 1, 3>::try_from_iter([1]).unwrap();
+    let mut values = ConfinedHeaplessVec::<u8, 1, 3>::try_from_iter([1]).unwrap();
     values.extend([2, 3]).unwrap();
     assert!(values.push(4).is_err());
     assert_eq!(values.remove(1), Ok(2));
 
-    let mut text = HeaplessString::<8, 0, 4>::new();
+    let mut text = HeaplessString::<4>::new();
     text.push('🦀').unwrap();
-    assert_eq!(text.len(), 4);
+    assert_eq!(text.len_u8(), 4);
     assert!(text.push('!').is_err());
 
-    let mut map = HeaplessLinearMap::<u8, u8, 2, 1, 2>::with_key_value(1, 10);
+    let mut key = NonEmptyHeaplessAscii::<8, AsciiGraphic>::try_from_str("c++").unwrap();
+    key.push(AsciiGraphic::a).unwrap();
+    assert_eq!(key.len_u8(), 4);
+
+    let mut map = NonEmptyHeaplessLinearMap::<u8, u8, 2>::with_key_value(1, 10);
     map.insert(2, 20).unwrap();
     assert!(map.insert(3, 30).is_err());
     assert_eq!(map.remove(&2), Ok(Some(20)));
-    core::hint::black_box((values, text, map));
+
+    let mut indexed = HeaplessIndexMap::<u8, u8, 4>::new();
+    indexed.insert(1, 10).unwrap();
+    assert_eq!(indexed.len_u8(), 1);
+
+    core::hint::black_box((values, text, key, map, indexed));
 }
 
 #[cfg(not(target_os = "none"))]

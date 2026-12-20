@@ -113,6 +113,7 @@ where
     where
         C: sealed::ConfinementReserve,
     {
+        Self::assert_bounds();
         let mut collection = C::default();
         let capacity = capacity.min(MAX_LEN);
         collection
@@ -146,6 +147,7 @@ where
     where
         C: sealed::ConfinementReserve,
     {
+        Self::assert_bounds();
         let mut collection = C::new_in(allocator);
         let capacity = capacity.min(MAX_LEN);
         collection
@@ -229,15 +231,17 @@ where
     ///
     /// # Panics
     ///
-    /// Panics if the wrapped collection refuses the item: a fixed-capacity
-    /// collection which has no storage, or a collection which fails to
-    /// allocate it. The collections without a fallible allocation, such as
-    /// trees and linked lists, abort the process in the latter case.
+    /// Panics if the wrapped collection refuses the item at run time (for
+    /// example, a custom collection without compile-time
+    /// [`ItemLen::MAX_CAPACITY`] or an allocator that refuses to allocate).
+    /// Collections without fallible allocation, such as trees and linked lists,
+    /// abort the process on OOM.
     #[allow(private_bounds)]
     pub fn with<Elem>(elem: Elem) -> Self
     where
         C: sealed::ConfinementGrow<Elem>,
     {
+        Self::assert_bounds();
         const {
             assert!(
                 MIN_LEN <= 1 && 1 <= MAX_LEN,
@@ -286,6 +290,7 @@ where
     /// let _ = Confined::<Vec<u8, System>, 0, 0>::with_in(7, System);
     /// ```
     pub fn with_in(elem: C::Item, allocator: <C as CollectionAlloc>::Allocator) -> Self {
+        Self::assert_bounds();
         const {
             assert!(
                 MIN_LEN <= 1 && 1 <= MAX_LEN,

@@ -45,4 +45,4 @@ mod indexed;
 mod fixed_ascii;
 
 #[cfg(feature = "heapless")]
-pub use fixed_ascii::{ConfinedHeaplessAscii, NonEmptyHeaplessAscii};
+pub use fixed_ascii::{ConfinedHeaplessAscii, HeaplessAscii, NonEmptyHeaplessAscii};
