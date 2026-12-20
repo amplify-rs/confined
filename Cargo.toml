@@ -17,7 +17,7 @@ unimplemented = "warn"
 
 [package]
 name = "confined"
-version = "0.5.0-beta.5"
+version = "0.5.0-beta.6"
 authors = ["Dr Maxim Orlovsky <orlovsky@ubideco.org>"]
 description = "Confined collections with compile-time size guarantees"
 repository = "https://github.com/rust-amplify/confined"
@@ -38,8 +38,8 @@ name = "cortex_m"
 required-features = ["heapless"]
 
 [dependencies]
-collections = { package = "collections-traits", version = "0.3.0", default-features = false }
-amplify_ascii = { version = "0.2.0", default-features = false }
+collections = { package = "collections-traits", version = "0.3.1", default-features = false }
+amplify_ascii = { version = "0.3.0", default-features = false }
 amplify_num = { version = "0.6.0-beta.1", default-features = false }
 
 heapless = { version = "0.9.4", default-features = false, optional = true }
@@ -76,7 +76,3 @@ features = ["all"]
 # `unsafe` blocks for custom test allocators.
 [lints]
 workspace = true
-
-# Use the sibling checkout until heapless ASCII support is released.
-[patch.crates-io]
-amplify_ascii = { path = "../amplify-str/ascii" }
