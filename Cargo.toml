@@ -42,7 +42,7 @@ collections = { package = "collections-traits", version = "0.3.1", default-featu
 amplify_ascii = { version = "0.3.0", default-features = false }
 amplify_num = { version = "0.6.0-beta.1", default-features = false }
 
-hash32 = { version = "0.3.1", default-features = false, optional = true }
+hash32 = { version = "1.0.0", default-features = false, optional = true }
 heapless = { version = "0.9.4", default-features = false, optional = true }
 indexmap = { version = "2.14.2", default-features = false, optional = true }
 
