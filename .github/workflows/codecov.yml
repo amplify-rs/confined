@@ -37,7 +37,7 @@ jobs:
           cargo +nightly llvm-cov --no-report --doc --workspace --locked --all-features
           cargo +nightly llvm-cov report --doctests --lcov --output-path lcov.info
       - name: Upload coverage data to codecov
-        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: rust
           files: lcov.info
